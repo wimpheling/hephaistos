@@ -1,0 +1,252 @@
+syntax = "proto3";
+
+package hephaistos.v1;
+
+service IdentityService {
+  rpc CreateUser(CreateUserRequest) returns (CreateUserResponse);
+  rpc ResolveActor(ResolveActorRequest) returns (ResolveActorResponse);
+}
+
+service ProjectService {
+  rpc CreateProject(CreateProjectRequest) returns (CreateProjectResponse);
+}
+
+service RepositoryService {
+  rpc RegisterRepository(RegisterRepositoryRequest) returns (RegisterRepositoryResponse);
+}
+
+service AgentService {
+  rpc RegisterAgent(RegisterAgentRequest) returns (RegisterAgentResponse);
+}
+
+service BindingService {
+  rpc CreateBinding(CreateBindingRequest) returns (CreateBindingResponse);
+}
+
+service PolicyService {
+  rpc AttachPolicy(AttachPolicyRequest) returns (AttachPolicyResponse);
+  rpc Explain(ExplainPolicyRequest) returns (ExplainPolicyResponse);
+}
+
+service ActionService {
+  rpc ExecuteAction(ExecuteActionRequest) returns (ExecuteActionResponse);
+}
+
+service AuditService {
+  rpc ListEvents(ListEventsRequest) returns (ListEventsResponse);
+}
+
+service ScenarioService {
+  rpc RunScenario(RunScenarioRequest) returns (RunScenarioResponse);
+}
+
+message Actor {
+  string identity_id = 1;
+  string kind = 2;
+}
+
+message CreateUserRequest {
+  string name = 1;
+}
+
+message CreateUserResponse {
+  User user = 1;
+  Identity identity = 2;
+}
+
+message ResolveActorRequest {
+  string kind = 1;
+  string name = 2;
+}
+
+message ResolveActorResponse {
+  Actor actor = 1;
+}
+
+message CreateProjectRequest {
+  Actor actor = 1;
+  string name = 2;
+}
+
+message CreateProjectResponse {
+  Project project = 1;
+}
+
+message RegisterRepositoryRequest {
+  Actor actor = 1;
+  string project_id = 2;
+  string name = 3;
+  string path = 4;
+}
+
+message RegisterRepositoryResponse {
+  Repository repository = 1;
+}
+
+message RegisterAgentRequest {
+  Actor actor = 1;
+  string name = 2;
+}
+
+message RegisterAgentResponse {
+  Agent agent = 1;
+  Identity identity = 2;
+}
+
+message CreateBindingRequest {
+  Actor actor = 1;
+  string subject_kind = 2;
+  string subject_id = 3;
+  string relation = 4;
+  string object_kind = 5;
+  string object_id = 6;
+}
+
+message CreateBindingResponse {
+  Binding binding = 1;
+}
+
+message AttachPolicyRequest {
+  Actor actor = 1;
+  string name = 2;
+  string cedar = 3;
+}
+
+message AttachPolicyResponse {
+  Policy policy = 1;
+}
+
+message ExplainPolicyRequest {
+  Actor actor = 1;
+  string principal_kind = 2;
+  string principal_id = 3;
+  string action = 4;
+  string resource_kind = 5;
+  string resource_id = 6;
+  string project_id = 7;
+  string branch = 8;
+}
+
+message ExplainPolicyResponse {
+  PolicyDecision decision = 1;
+}
+
+message ExecuteActionRequest {
+  Actor actor = 1;
+  string action_name = 2;
+  string project_id = 3;
+  string repository_id = 4;
+  string agent_id = 5;
+  string branch = 6;
+  string message = 7;
+}
+
+message ExecuteActionResponse {
+  string action_request_id = 1;
+  PolicyDecision decision = 2;
+  bool effect_created = 3;
+  string effect_summary = 4;
+  string failure_code = 5;
+}
+
+message ListEventsRequest {
+  Actor actor = 1;
+  string project_id = 2;
+}
+
+message ListEventsResponse {
+  repeated Event events = 1;
+}
+
+message RunScenarioRequest {
+  string name = 1;
+}
+
+message RunScenarioResponse {
+  string name = 1;
+  bool passed = 2;
+  repeated string checks = 3;
+  repeated Event events = 4;
+}
+
+message ScenarioContract {
+  string name = 1;
+  string description = 2;
+  repeated string steps = 3;
+  repeated string expectations = 4;
+}
+
+message Identity {
+  string id = 1;
+  string kind = 2;
+  string display_name = 3;
+}
+
+message User {
+  string id = 1;
+  string identity_id = 2;
+  string name = 3;
+}
+
+message Project {
+  string id = 1;
+  string name = 2;
+  string owner_identity_id = 3;
+}
+
+message Repository {
+  string id = 1;
+  string project_id = 2;
+  string name = 3;
+  string path = 4;
+}
+
+message Agent {
+  string id = 1;
+  string identity_id = 2;
+  string name = 3;
+}
+
+message Binding {
+  string id = 1;
+  string subject_kind = 2;
+  string subject_id = 3;
+  string relation = 4;
+  string object_kind = 5;
+  string object_id = 6;
+  bool revoked = 7;
+}
+
+message Policy {
+  string id = 1;
+  string name = 2;
+  string cedar = 3;
+}
+
+message PolicyDecision {
+  string id = 1;
+  string principal_kind = 2;
+  string principal_id = 3;
+  string action = 4;
+  string resource_kind = 5;
+  string resource_id = 6;
+  string decision = 7;
+  string policy_ref = 8;
+  string reason = 9;
+}
+
+message Event {
+  string id = 1;
+  string timestamp = 2;
+  string actor_identity_id = 3;
+  string transport = 4;
+  string action_name = 5;
+  string target_resource = 6;
+  string decision = 7;
+  string policy_ref = 8;
+  string input_summary = 9;
+  string effect_summary = 10;
+  string failure_code = 11;
+  string correlation_id = 12;
+  string project_id = 13;
+}

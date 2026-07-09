@@ -81,6 +81,20 @@ Access to these services is mediated by Layer 1.
 
 See [LAYER3_VM_SERVICES.md](./LAYER3_VM_SERVICES.md).
 
+### DSL Contract Layer
+
+The DSL contract layer describes components, actions, flows, policies, scenarios, effects, mocks, and invariants above the concrete protobuf/Connect API.
+
+It is not a replacement for the Layer 1 service contract. The service contract is protobuf over Connect/gRPC; the DSL compiles to, validates against, or drives that API.
+
+See [DSL_CONTRACTS.md](./DSL_CONTRACTS.md).
+
+### Layer 1 POC Plan
+
+The first implementation target is a high-level Layer 1 proof of concept using Rust, protobuf/Connect, SQLite, Cedar, and TLA+.
+
+See [LAYER1_POC_PLAN.md](./LAYER1_POC_PLAN.md).
+
 ## Cross-Cutting Primitives
 
 The primitives that cross all layers are defined in [PRIMITIVES.md](./PRIMITIVES.md).
@@ -109,4 +123,3 @@ Hephaistos should remain open and composable:
 - custom UIs and services without bypassing the control plane.
 
 But the core must remain small, deterministic, recoverable, and hard to brick.
-

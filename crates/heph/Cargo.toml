@@ -1,0 +1,25 @@
+[package]
+name = "heph"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+buffa.workspace = true
+cedar-policy.workspace = true
+clap = { workspace = true, features = ["derive", "env"] }
+connectrpc = { workspace = true, features = ["server", "client"] }
+rusqlite = { workspace = true, features = ["bundled"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+thiserror.workspace = true
+time = { workspace = true, features = ["formatting", "macros"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+uuid = { workspace = true, features = ["v4", "serde"] }
+
+[build-dependencies]
+connectrpc-build.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

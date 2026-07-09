@@ -1,0 +1,18 @@
+{
+  "name": "agent_cannot_write_protected_branch",
+  "description": "A bound agent is denied when Cedar forbids repo.write on main.",
+  "steps": [
+    "identity.create_user alice",
+    "project.create demo",
+    "repo.register demo",
+    "agent.register coder",
+    "binding.create Agent coder active_for Project demo",
+    "policy.attach allow-dev-deny-main",
+    "action.execute git.commit_files branch=main"
+  ],
+  "expectations": [
+    "decision == Deny",
+    "effect_created == false",
+    "audit contains Denied"
+  ]
+}
