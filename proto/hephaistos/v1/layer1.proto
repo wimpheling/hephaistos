@@ -40,13 +40,115 @@ service ScenarioService {
   rpc RunScenario(RunScenarioRequest) returns (RunScenarioResponse);
 }
 
+enum IdentityKind {
+  IDENTITY_KIND_UNSPECIFIED = 0;
+  IDENTITY_KIND_USER = 1;
+  IDENTITY_KIND_AGENT = 2;
+  IDENTITY_KIND_SERVICE = 3;
+  IDENTITY_KIND_TRANSPORT = 4;
+}
+
+enum BindingSubjectKind {
+  BINDING_SUBJECT_KIND_UNSPECIFIED = 0;
+  BINDING_SUBJECT_KIND_USER = 1;
+  BINDING_SUBJECT_KIND_AGENT = 2;
+}
+
+enum BindingObjectKind {
+  BINDING_OBJECT_KIND_UNSPECIFIED = 0;
+  BINDING_OBJECT_KIND_PROJECT = 1;
+}
+
+enum BindingRelation {
+  BINDING_RELATION_UNSPECIFIED = 0;
+  BINDING_RELATION_ACTIVE_FOR = 1;
+}
+
+enum PolicyAction {
+  POLICY_ACTION_UNSPECIFIED = 0;
+  POLICY_ACTION_PROJECT_MANAGE = 1;
+  POLICY_ACTION_AGENT_REGISTER = 2;
+  POLICY_ACTION_AGENT_BIND = 3;
+  POLICY_ACTION_REPO_READ = 4;
+  POLICY_ACTION_REPO_WRITE = 5;
+  POLICY_ACTION_AUDIT_READ = 6;
+  POLICY_ACTION_POLICY_EXPLAIN = 7;
+  POLICY_ACTION_SCENARIO_RUN = 8;
+}
+
+enum ActionKind {
+  ACTION_KIND_UNSPECIFIED = 0;
+  ACTION_KIND_GIT_COMMIT_FILES = 1;
+  ACTION_KIND_PROJECT_CREATE = 2;
+  ACTION_KIND_REPO_REGISTER = 3;
+  ACTION_KIND_AGENT_REGISTER = 4;
+  ACTION_KIND_BINDING_CREATE = 5;
+  ACTION_KIND_POLICY_ATTACH = 6;
+}
+
+enum ResourceKind {
+  RESOURCE_KIND_UNSPECIFIED = 0;
+  RESOURCE_KIND_PROJECT = 1;
+  RESOURCE_KIND_REPOSITORY = 2;
+  RESOURCE_KIND_BRANCH = 3;
+  RESOURCE_KIND_RUNTIME = 4;
+  RESOURCE_KIND_ASSET = 5;
+  RESOURCE_KIND_SECRET_REF = 6;
+}
+
+enum PolicyDecisionEffect {
+  POLICY_DECISION_EFFECT_UNSPECIFIED = 0;
+  POLICY_DECISION_EFFECT_ALLOW = 1;
+  POLICY_DECISION_EFFECT_DENY = 2;
+}
+
+enum EventDecision {
+  EVENT_DECISION_UNSPECIFIED = 0;
+  EVENT_DECISION_REQUESTED = 1;
+  EVENT_DECISION_SUCCEEDED = 2;
+  EVENT_DECISION_DENIED = 3;
+  EVENT_DECISION_FAILED = 4;
+}
+
+enum FailureCode {
+  FAILURE_CODE_UNSPECIFIED = 0;
+  FAILURE_CODE_POLICY_DENIED = 1;
+  FAILURE_CODE_UNBOUND_AGENT = 2;
+  FAILURE_CODE_NOT_FOUND = 3;
+  FAILURE_CODE_INVALID_ARGUMENT = 4;
+  FAILURE_CODE_INTERNAL = 5;
+}
+
+message RequestMetadata {
+  string request_id = 1;
+  string correlation_id = 2;
+  string idempotency_key = 3;
+}
+
+message ResourceSelector {
+  string id = 1;
+  string name = 2;
+}
+
 message Actor {
   string identity_id = 1;
-  string kind = 2;
+  IdentityKind kind = 2;
+  string display_name = 3;
+}
+
+message AuthContext {
+  Actor actor = 1;
+  string transport = 2;
+}
+
+message ErrorInfo {
+  FailureCode code = 1;
+  string message = 2;
 }
 
 message CreateUserRequest {
-  string name = 1;
+  RequestMetadata metadata = 1;
+  string name = 2;
 }
 
 message CreateUserResponse {
@@ -55,8 +157,9 @@ message CreateUserResponse {
 }
 
 message ResolveActorRequest {
-  string kind = 1;
-  string name = 2;
+  RequestMetadata metadata = 1;
+  IdentityKind kind = 2;
+  string name = 3;
 }
 
 message ResolveActorResponse {
@@ -64,8 +167,9 @@ message ResolveActorResponse {
 }
 
 message CreateProjectRequest {
-  Actor actor = 1;
+  AuthContext auth = 1;
   string name = 2;
+  RequestMetadata metadata = 3;
 }
 
 message CreateProjectResponse {
@@ -73,10 +177,11 @@ message CreateProjectResponse {
 }
 
 message RegisterRepositoryRequest {
-  Actor actor = 1;
-  string project_id = 2;
+  AuthContext auth = 1;
+  ResourceSelector project = 2;
   string name = 3;
   string path = 4;
+  RequestMetadata metadata = 5;
 }
 
 message RegisterRepositoryResponse {
@@ -84,8 +189,9 @@ message RegisterRepositoryResponse {
 }
 
 message RegisterAgentRequest {
-  Actor actor = 1;
+  AuthContext auth = 1;
   string name = 2;
+  RequestMetadata metadata = 3;
 }
 
 message RegisterAgentResponse {
@@ -94,12 +200,13 @@ message RegisterAgentResponse {
 }
 
 message CreateBindingRequest {
-  Actor actor = 1;
-  string subject_kind = 2;
-  string subject_id = 3;
-  string relation = 4;
-  string object_kind = 5;
-  string object_id = 6;
+  AuthContext auth = 1;
+  BindingSubjectKind subject_kind = 2;
+  ResourceSelector subject = 3;
+  BindingRelation relation = 4;
+  BindingObjectKind object_kind = 5;
+  ResourceSelector object = 6;
+  RequestMetadata metadata = 7;
 }
 
 message CreateBindingResponse {
@@ -107,9 +214,10 @@ message CreateBindingResponse {
 }
 
 message AttachPolicyRequest {
-  Actor actor = 1;
+  AuthContext auth = 1;
   string name = 2;
   string cedar = 3;
+  RequestMetadata metadata = 4;
 }
 
 message AttachPolicyResponse {
@@ -117,14 +225,15 @@ message AttachPolicyResponse {
 }
 
 message ExplainPolicyRequest {
-  Actor actor = 1;
-  string principal_kind = 2;
-  string principal_id = 3;
-  string action = 4;
-  string resource_kind = 5;
-  string resource_id = 6;
-  string project_id = 7;
+  AuthContext auth = 1;
+  IdentityKind principal_kind = 2;
+  ResourceSelector principal = 3;
+  PolicyAction action = 4;
+  ResourceKind resource_kind = 5;
+  ResourceSelector resource = 6;
+  ResourceSelector project = 7;
   string branch = 8;
+  RequestMetadata metadata = 9;
 }
 
 message ExplainPolicyResponse {
@@ -132,13 +241,14 @@ message ExplainPolicyResponse {
 }
 
 message ExecuteActionRequest {
-  Actor actor = 1;
-  string action_name = 2;
-  string project_id = 3;
-  string repository_id = 4;
-  string agent_id = 5;
+  AuthContext auth = 1;
+  ActionKind action_kind = 2;
+  ResourceSelector project = 3;
+  ResourceSelector repository = 4;
+  ResourceSelector agent = 5;
   string branch = 6;
   string message = 7;
+  RequestMetadata metadata = 8;
 }
 
 message ExecuteActionResponse {
@@ -146,12 +256,14 @@ message ExecuteActionResponse {
   PolicyDecision decision = 2;
   bool effect_created = 3;
   string effect_summary = 4;
-  string failure_code = 5;
+  FailureCode failure_code = 5;
+  ErrorInfo error = 6;
 }
 
 message ListEventsRequest {
-  Actor actor = 1;
-  string project_id = 2;
+  AuthContext auth = 1;
+  ResourceSelector project = 2;
+  RequestMetadata metadata = 3;
 }
 
 message ListEventsResponse {
@@ -159,7 +271,8 @@ message ListEventsResponse {
 }
 
 message RunScenarioRequest {
-  string name = 1;
+  RequestMetadata metadata = 1;
+  string name = 2;
 }
 
 message RunScenarioResponse {
@@ -178,7 +291,7 @@ message ScenarioContract {
 
 message Identity {
   string id = 1;
-  string kind = 2;
+  IdentityKind kind = 2;
   string display_name = 3;
 }
 
@@ -209,10 +322,10 @@ message Agent {
 
 message Binding {
   string id = 1;
-  string subject_kind = 2;
+  BindingSubjectKind subject_kind = 2;
   string subject_id = 3;
-  string relation = 4;
-  string object_kind = 5;
+  BindingRelation relation = 4;
+  BindingObjectKind object_kind = 5;
   string object_id = 6;
   bool revoked = 7;
 }
@@ -225,12 +338,12 @@ message Policy {
 
 message PolicyDecision {
   string id = 1;
-  string principal_kind = 2;
+  IdentityKind principal_kind = 2;
   string principal_id = 3;
-  string action = 4;
-  string resource_kind = 5;
+  PolicyAction action = 4;
+  ResourceKind resource_kind = 5;
   string resource_id = 6;
-  string decision = 7;
+  PolicyDecisionEffect decision = 7;
   string policy_ref = 8;
   string reason = 9;
 }
@@ -240,13 +353,13 @@ message Event {
   string timestamp = 2;
   string actor_identity_id = 3;
   string transport = 4;
-  string action_name = 5;
+  ActionKind action_kind = 5;
   string target_resource = 6;
-  string decision = 7;
+  EventDecision decision = 7;
   string policy_ref = 8;
   string input_summary = 9;
   string effect_summary = 10;
-  string failure_code = 11;
+  FailureCode failure_code = 11;
   string correlation_id = 12;
   string project_id = 13;
 }

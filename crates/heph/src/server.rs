@@ -3,7 +3,7 @@ use crate::db as model;
 use crate::proto::hephaistos::v1 as pb;
 use crate::scenario;
 use anyhow::Result;
-use buffa::MessageField;
+use buffa::{EnumValue, MessageField};
 use connectrpc::{
     ConnectError, ErrorCode, RequestContext, Response, Router, Server, ServiceRequest,
     ServiceResult,
@@ -69,10 +69,10 @@ impl pb::IdentityService for RpcLayer1 {
     > + Send {
         async move {
             let request = request.to_owned_message();
-            if request.kind != "User" {
+            if request.kind != pb::IdentityKind::User {
                 return Err(ConnectError::new(
                     ErrorCode::InvalidArgument,
-                    format!("unsupported POC actor kind {}", request.kind),
+                    "only user actor resolution is supported in the POC",
                 ));
             }
             let actor = self
@@ -99,7 +99,7 @@ impl pb::ProjectService for RpcLayer1 {
     > + Send {
         async move {
             let request = request.to_owned_message();
-            let actor = actor_from_field(request.actor)?;
+            let actor = auth_from_field(request.auth)?;
             let project = self
                 .app
                 .create_project(&actor, &request.name)
@@ -124,10 +124,11 @@ impl pb::RepositoryService for RpcLayer1 {
     > + Send {
         async move {
             let request = request.to_owned_message();
-            let actor = actor_from_field(request.actor)?;
+            let actor = auth_from_field(request.auth)?;
+            let project = selector_value(request.project, "project")?;
             let repo = self
                 .app
-                .register_repository(&actor, &request.project_id, &request.name, &request.path)
+                .register_repository(&actor, &project, &request.name, &request.path)
                 .map_err(internal_error)?;
             Response::ok(pb::RegisterRepositoryResponse {
                 repository: MessageField::some(to_pb_repository(repo)),
@@ -149,7 +150,7 @@ impl pb::AgentService for RpcLayer1 {
     > + Send {
         async move {
             let request = request.to_owned_message();
-            let actor = actor_from_field(request.actor)?;
+            let actor = auth_from_field(request.auth)?;
             let (agent, identity) = self
                 .app
                 .register_agent(&actor, &request.name)
@@ -175,16 +176,18 @@ impl pb::BindingService for RpcLayer1 {
     > + Send {
         async move {
             let request = request.to_owned_message();
-            let actor = actor_from_field(request.actor)?;
+            let actor = auth_from_field(request.auth)?;
+            let subject = selector_value(request.subject, "subject")?;
+            let object = selector_value(request.object, "object")?;
             let binding = self
                 .app
                 .create_binding(
                     &actor,
-                    &request.subject_kind,
-                    &request.subject_id,
-                    &request.relation,
-                    &request.object_kind,
-                    &request.object_id,
+                    binding_subject_kind_to_domain(request.subject_kind)?,
+                    &subject,
+                    binding_relation_to_domain(request.relation)?,
+                    binding_object_kind_to_domain(request.object_kind)?,
+                    &object,
                 )
                 .map_err(internal_error)?;
             Response::ok(pb::CreateBindingResponse {
@@ -207,7 +210,7 @@ impl pb::PolicyService for RpcLayer1 {
     > + Send {
         async move {
             let request = request.to_owned_message();
-            let actor = actor_from_field(request.actor)?;
+            let actor = auth_from_field(request.auth)?;
             let policy = self
                 .app
                 .attach_policy(&actor, &request.name, &request.cedar)
@@ -230,15 +233,19 @@ impl pb::PolicyService for RpcLayer1 {
     > + Send {
         async move {
             let request = request.to_owned_message();
+            let _actor = auth_from_field(request.auth)?;
+            let principal = selector_value(request.principal, "principal")?;
+            let resource = selector_value(request.resource, "resource")?;
+            let project = selector_value_or_empty(request.project);
             let decision = self
                 .app
                 .explain_policy(
-                    &request.principal_kind,
-                    &request.principal_id,
-                    &request.action,
-                    &request.resource_kind,
-                    &request.resource_id,
-                    &request.project_id,
+                    identity_kind_to_domain(request.principal_kind)?,
+                    &principal,
+                    policy_action_to_domain(request.action)?,
+                    resource_kind_to_domain(request.resource_kind)?,
+                    &resource,
+                    &project,
                     &request.branch,
                 )
                 .map_err(internal_error)?;
@@ -262,32 +269,47 @@ impl pb::ActionService for RpcLayer1 {
     > + Send {
         async move {
             let request = request.to_owned_message();
-            if request.action_name != "git.commit_files" {
+            if request.action_kind != pb::ActionKind::GitCommitFiles {
                 return Err(ConnectError::new(
                     ErrorCode::Unimplemented,
-                    format!("unsupported action {}", request.action_name),
+                    "only git.commit_files is supported in the POC",
                 ));
             }
-            let actor = actor_from_field(request.actor)?;
+            let actor = auth_from_field(request.auth)?;
+            let project = selector_value(request.project, "project")?;
+            let repository = selector_value(request.repository, "repository")?;
+            let agent = selector_value(request.agent, "agent")?;
+            let correlation_id = metadata_correlation_id(request.metadata);
             let outcome = self
                 .app
                 .execute_git_commit_files(
                     &actor,
-                    &request.project_id,
-                    &request.repository_id,
-                    &request.agent_id,
+                    &project,
+                    &repository,
+                    &agent,
                     &request.branch,
                     &request.message,
+                    correlation_id.as_deref(),
                 )
                 .map_err(internal_error)?;
-            Response::ok(pb::ExecuteActionResponse {
+
+            let failure_code = failure_code_from_domain(&outcome.failure_code);
+            let mut response = pb::ExecuteActionResponse {
                 action_request_id: outcome.action_request_id,
                 decision: MessageField::some(to_pb_decision(outcome.decision)),
                 effect_created: outcome.effect_created,
                 effect_summary: outcome.effect_summary,
-                failure_code: outcome.failure_code,
+                failure_code,
                 ..Default::default()
-            })
+            };
+            if !outcome.failure_code.is_empty() {
+                response.error = MessageField::some(pb::ErrorInfo {
+                    code: failure_code,
+                    message: outcome.failure_code,
+                    ..Default::default()
+                });
+            }
+            Response::ok(response)
         }
     }
 }
@@ -302,9 +324,11 @@ impl pb::AuditService for RpcLayer1 {
     > + Send {
         async move {
             let request = request.to_owned_message();
+            let _actor = auth_from_field(request.auth)?;
+            let project = selector_value_or_empty(request.project);
             let events = self
                 .app
-                .audit_events(Some(&request.project_id))
+                .audit_events(Some(&project))
                 .map_err(internal_error)?
                 .into_iter()
                 .map(to_pb_event)
@@ -341,13 +365,68 @@ impl pb::ScenarioService for RpcLayer1 {
     }
 }
 
-fn actor_from_field(mut field: MessageField<pb::Actor>) -> Result<Actor, ConnectError> {
-    let actor = field
+fn auth_from_field(mut field: MessageField<pb::AuthContext>) -> Result<Actor, ConnectError> {
+    let mut auth = field
         .take()
-        .ok_or_else(|| ConnectError::new(ErrorCode::InvalidArgument, "missing actor"))?;
+        .ok_or_else(|| ConnectError::new(ErrorCode::Unauthenticated, "missing auth context"))?;
+    let actor = auth
+        .actor
+        .take()
+        .ok_or_else(|| ConnectError::new(ErrorCode::Unauthenticated, "missing actor"))?;
     Ok(Actor {
         identity_id: actor.identity_id,
-        kind: actor.kind,
+        kind: identity_kind_to_domain(actor.kind)?.to_string(),
+        display_name: actor.display_name,
+        transport: if auth.transport.is_empty() {
+            "unknown".to_string()
+        } else {
+            auth.transport
+        },
+    })
+}
+
+fn selector_value(
+    mut field: MessageField<pb::ResourceSelector>,
+    label: &str,
+) -> Result<String, ConnectError> {
+    let selector = field.take().ok_or_else(|| {
+        ConnectError::new(
+            ErrorCode::InvalidArgument,
+            format!("missing {label} selector"),
+        )
+    })?;
+    if !selector.id.is_empty() {
+        Ok(selector.id)
+    } else if !selector.name.is_empty() {
+        Ok(selector.name)
+    } else {
+        Err(ConnectError::new(
+            ErrorCode::InvalidArgument,
+            format!("{label} selector requires id or name"),
+        ))
+    }
+}
+
+fn selector_value_or_empty(mut field: MessageField<pb::ResourceSelector>) -> String {
+    field
+        .take()
+        .map(|selector| {
+            if selector.id.is_empty() {
+                selector.name
+            } else {
+                selector.id
+            }
+        })
+        .unwrap_or_default()
+}
+
+fn metadata_correlation_id(mut field: MessageField<pb::RequestMetadata>) -> Option<String> {
+    field.take().and_then(|metadata| {
+        if metadata.correlation_id.is_empty() {
+            None
+        } else {
+            Some(metadata.correlation_id)
+        }
     })
 }
 
@@ -358,7 +437,7 @@ fn internal_error(err: anyhow::Error) -> ConnectError {
 fn to_pb_identity(value: model::Identity) -> pb::Identity {
     pb::Identity {
         id: value.id,
-        kind: value.kind,
+        kind: identity_kind_from_domain(&value.kind),
         display_name: value.display_name,
         ..Default::default()
     }
@@ -367,7 +446,8 @@ fn to_pb_identity(value: model::Identity) -> pb::Identity {
 fn to_pb_actor(value: Actor) -> pb::Actor {
     pb::Actor {
         identity_id: value.identity_id,
-        kind: value.kind,
+        kind: identity_kind_from_domain(&value.kind),
+        display_name: value.display_name,
         ..Default::default()
     }
 }
@@ -412,10 +492,10 @@ fn to_pb_agent(value: model::Agent) -> pb::Agent {
 fn to_pb_binding(value: model::Binding) -> pb::Binding {
     pb::Binding {
         id: value.id,
-        subject_kind: value.subject_kind,
+        subject_kind: binding_subject_kind_from_domain(&value.subject_kind),
         subject_id: value.subject_id,
-        relation: value.relation,
-        object_kind: value.object_kind,
+        relation: binding_relation_from_domain(&value.relation),
+        object_kind: binding_object_kind_from_domain(&value.object_kind),
         object_id: value.object_id,
         revoked: value.revoked,
         ..Default::default()
@@ -434,12 +514,12 @@ fn to_pb_policy(value: model::PolicyRecord) -> pb::Policy {
 fn to_pb_decision(value: model::PolicyDecisionRecord) -> pb::PolicyDecision {
     pb::PolicyDecision {
         id: value.id,
-        principal_kind: value.principal_kind,
+        principal_kind: identity_kind_from_domain(&value.principal_kind),
         principal_id: value.principal_id,
-        action: value.action,
-        resource_kind: value.resource_kind,
+        action: policy_action_from_domain(&value.action),
+        resource_kind: resource_kind_from_domain(&value.resource_kind),
         resource_id: value.resource_id,
-        decision: value.decision,
+        decision: decision_effect_from_domain(&value.decision),
         policy_ref: value.policy_ref,
         reason: value.reason,
         ..Default::default()
@@ -452,15 +532,224 @@ fn to_pb_event(value: model::Event) -> pb::Event {
         timestamp: value.timestamp,
         actor_identity_id: value.actor_identity_id,
         transport: value.transport,
-        action_name: value.action_name,
+        action_kind: action_kind_from_domain(&value.action_name),
         target_resource: value.target_resource,
-        decision: value.decision,
+        decision: event_decision_from_domain(&value.decision),
         policy_ref: value.policy_ref,
         input_summary: value.input_summary,
         effect_summary: value.effect_summary,
-        failure_code: value.failure_code,
+        failure_code: failure_code_from_domain(&value.failure_code),
         correlation_id: value.correlation_id,
         project_id: value.project_id,
         ..Default::default()
     }
+}
+
+fn identity_kind_to_domain(
+    value: EnumValue<pb::IdentityKind>,
+) -> Result<&'static str, ConnectError> {
+    if value == pb::IdentityKind::User {
+        Ok("User")
+    } else if value == pb::IdentityKind::Agent {
+        Ok("Agent")
+    } else if value == pb::IdentityKind::Service {
+        Ok("Service")
+    } else if value == pb::IdentityKind::Transport {
+        Ok("Transport")
+    } else {
+        Err(ConnectError::new(
+            ErrorCode::InvalidArgument,
+            "unsupported identity kind",
+        ))
+    }
+}
+
+fn binding_subject_kind_to_domain(
+    value: EnumValue<pb::BindingSubjectKind>,
+) -> Result<&'static str, ConnectError> {
+    if value == pb::BindingSubjectKind::User {
+        Ok("User")
+    } else if value == pb::BindingSubjectKind::Agent {
+        Ok("Agent")
+    } else {
+        Err(ConnectError::new(
+            ErrorCode::InvalidArgument,
+            "unsupported binding subject kind",
+        ))
+    }
+}
+
+fn binding_object_kind_to_domain(
+    value: EnumValue<pb::BindingObjectKind>,
+) -> Result<&'static str, ConnectError> {
+    if value == pb::BindingObjectKind::Project {
+        Ok("Project")
+    } else {
+        Err(ConnectError::new(
+            ErrorCode::InvalidArgument,
+            "unsupported binding object kind",
+        ))
+    }
+}
+
+fn binding_relation_to_domain(
+    value: EnumValue<pb::BindingRelation>,
+) -> Result<&'static str, ConnectError> {
+    if value == pb::BindingRelation::ActiveFor {
+        Ok("active_for")
+    } else {
+        Err(ConnectError::new(
+            ErrorCode::InvalidArgument,
+            "unsupported binding relation",
+        ))
+    }
+}
+
+fn policy_action_to_domain(
+    value: EnumValue<pb::PolicyAction>,
+) -> Result<&'static str, ConnectError> {
+    if value == pb::PolicyAction::RepoRead {
+        Ok("repo.read")
+    } else if value == pb::PolicyAction::RepoWrite {
+        Ok("repo.write")
+    } else if value == pb::PolicyAction::ProjectManage {
+        Ok("project.manage")
+    } else if value == pb::PolicyAction::AgentRegister {
+        Ok("agent.register")
+    } else if value == pb::PolicyAction::AgentBind {
+        Ok("agent.bind")
+    } else if value == pb::PolicyAction::AuditRead {
+        Ok("audit.read")
+    } else if value == pb::PolicyAction::PolicyExplain {
+        Ok("policy.explain")
+    } else if value == pb::PolicyAction::ScenarioRun {
+        Ok("scenario.run")
+    } else {
+        Err(ConnectError::new(
+            ErrorCode::InvalidArgument,
+            "unsupported policy action",
+        ))
+    }
+}
+
+fn resource_kind_to_domain(
+    value: EnumValue<pb::ResourceKind>,
+) -> Result<&'static str, ConnectError> {
+    if value == pb::ResourceKind::Project {
+        Ok("Project")
+    } else if value == pb::ResourceKind::Repository {
+        Ok("Repository")
+    } else if value == pb::ResourceKind::Branch {
+        Ok("Branch")
+    } else if value == pb::ResourceKind::Runtime {
+        Ok("Runtime")
+    } else if value == pb::ResourceKind::Asset {
+        Ok("Asset")
+    } else if value == pb::ResourceKind::SecretRef {
+        Ok("SecretRef")
+    } else {
+        Err(ConnectError::new(
+            ErrorCode::InvalidArgument,
+            "unsupported resource kind",
+        ))
+    }
+}
+
+fn identity_kind_from_domain(value: &str) -> EnumValue<pb::IdentityKind> {
+    EnumValue::from(match value {
+        "User" => pb::IdentityKind::User,
+        "Agent" => pb::IdentityKind::Agent,
+        "Service" => pb::IdentityKind::Service,
+        "Transport" => pb::IdentityKind::Transport,
+        _ => pb::IdentityKind::Unspecified,
+    })
+}
+
+fn binding_subject_kind_from_domain(value: &str) -> EnumValue<pb::BindingSubjectKind> {
+    EnumValue::from(match value {
+        "User" => pb::BindingSubjectKind::User,
+        "Agent" => pb::BindingSubjectKind::Agent,
+        _ => pb::BindingSubjectKind::Unspecified,
+    })
+}
+
+fn binding_object_kind_from_domain(value: &str) -> EnumValue<pb::BindingObjectKind> {
+    EnumValue::from(match value {
+        "Project" => pb::BindingObjectKind::Project,
+        _ => pb::BindingObjectKind::Unspecified,
+    })
+}
+
+fn binding_relation_from_domain(value: &str) -> EnumValue<pb::BindingRelation> {
+    EnumValue::from(match value {
+        "active_for" => pb::BindingRelation::ActiveFor,
+        _ => pb::BindingRelation::Unspecified,
+    })
+}
+
+fn policy_action_from_domain(value: &str) -> EnumValue<pb::PolicyAction> {
+    EnumValue::from(match value {
+        "repo.read" => pb::PolicyAction::RepoRead,
+        "repo.write" => pb::PolicyAction::RepoWrite,
+        "project.manage" => pb::PolicyAction::ProjectManage,
+        "agent.register" => pb::PolicyAction::AgentRegister,
+        "agent.bind" => pb::PolicyAction::AgentBind,
+        "audit.read" => pb::PolicyAction::AuditRead,
+        "policy.explain" => pb::PolicyAction::PolicyExplain,
+        "scenario.run" => pb::PolicyAction::ScenarioRun,
+        _ => pb::PolicyAction::Unspecified,
+    })
+}
+
+fn resource_kind_from_domain(value: &str) -> EnumValue<pb::ResourceKind> {
+    EnumValue::from(match value {
+        "Project" => pb::ResourceKind::Project,
+        "Repository" => pb::ResourceKind::Repository,
+        "Branch" => pb::ResourceKind::Branch,
+        "Runtime" => pb::ResourceKind::Runtime,
+        "Asset" => pb::ResourceKind::Asset,
+        "SecretRef" => pb::ResourceKind::SecretRef,
+        _ => pb::ResourceKind::Unspecified,
+    })
+}
+
+fn decision_effect_from_domain(value: &str) -> EnumValue<pb::PolicyDecisionEffect> {
+    EnumValue::from(match value {
+        "Allow" => pb::PolicyDecisionEffect::Allow,
+        "Deny" => pb::PolicyDecisionEffect::Deny,
+        _ => pb::PolicyDecisionEffect::Unspecified,
+    })
+}
+
+fn event_decision_from_domain(value: &str) -> EnumValue<pb::EventDecision> {
+    EnumValue::from(match value {
+        "Requested" => pb::EventDecision::Requested,
+        "Succeeded" => pb::EventDecision::Succeeded,
+        "Denied" => pb::EventDecision::Denied,
+        "Failed" => pb::EventDecision::Failed,
+        _ => pb::EventDecision::Unspecified,
+    })
+}
+
+fn failure_code_from_domain(value: &str) -> EnumValue<pb::FailureCode> {
+    EnumValue::from(match value {
+        "PolicyDenied" => pb::FailureCode::PolicyDenied,
+        "UnboundAgent" => pb::FailureCode::UnboundAgent,
+        "NotFound" => pb::FailureCode::NotFound,
+        "InvalidArgument" => pb::FailureCode::InvalidArgument,
+        "Internal" => pb::FailureCode::Internal,
+        _ => pb::FailureCode::Unspecified,
+    })
+}
+
+fn action_kind_from_domain(value: &str) -> EnumValue<pb::ActionKind> {
+    EnumValue::from(match value {
+        "git.commit_files" => pb::ActionKind::GitCommitFiles,
+        "project.create" => pb::ActionKind::ProjectCreate,
+        "repo.register" => pb::ActionKind::RepoRegister,
+        "agent.register" => pb::ActionKind::AgentRegister,
+        "binding.create" => pb::ActionKind::BindingCreate,
+        "policy.attach" => pb::ActionKind::PolicyAttach,
+        _ => pb::ActionKind::Unspecified,
+    })
 }

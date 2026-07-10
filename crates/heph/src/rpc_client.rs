@@ -1,7 +1,8 @@
 use crate::proto::hephaistos::v1 as pb;
-use anyhow::{Context, Result};
-use buffa::MessageField;
+use anyhow::{Context, Result, bail};
+use buffa::{EnumValue, MessageField};
 use connectrpc::client::{ClientConfig, HttpClient};
+use uuid::Uuid;
 
 #[derive(Clone)]
 pub struct Layer1RpcClient {
@@ -40,6 +41,7 @@ impl Layer1RpcClient {
         Ok(self
             .identity
             .create_user(pb::CreateUserRequest {
+                metadata: metadata(None),
                 name,
                 ..Default::default()
             })
@@ -51,7 +53,8 @@ impl Layer1RpcClient {
         let mut response = self
             .identity
             .resolve_actor(pb::ResolveActorRequest {
-                kind: "User".to_string(),
+                metadata: metadata(None),
+                kind: EnumValue::from(pb::IdentityKind::User),
                 name: name.to_string(),
                 ..Default::default()
             })
@@ -71,8 +74,9 @@ impl Layer1RpcClient {
         Ok(self
             .project
             .create_project(pb::CreateProjectRequest {
-                actor: MessageField::some(actor),
+                auth: auth(actor),
                 name,
+                metadata: metadata(None),
                 ..Default::default()
             })
             .await?
@@ -89,10 +93,11 @@ impl Layer1RpcClient {
         Ok(self
             .repository
             .register_repository(pb::RegisterRepositoryRequest {
-                actor: MessageField::some(actor),
-                project_id,
+                auth: auth(actor),
+                project: selector(project_id),
                 name,
                 path,
+                metadata: metadata(None),
                 ..Default::default()
             })
             .await?
@@ -107,8 +112,9 @@ impl Layer1RpcClient {
         Ok(self
             .agent
             .register_agent(pb::RegisterAgentRequest {
-                actor: MessageField::some(actor),
+                auth: auth(actor),
                 name,
+                metadata: metadata(None),
                 ..Default::default()
             })
             .await?
@@ -127,12 +133,13 @@ impl Layer1RpcClient {
         Ok(self
             .binding
             .create_binding(pb::CreateBindingRequest {
-                actor: MessageField::some(actor),
-                subject_kind,
-                subject_id,
-                relation,
-                object_kind,
-                object_id,
+                auth: auth(actor),
+                subject_kind: binding_subject_kind(&subject_kind)?,
+                subject: selector(subject_id),
+                relation: binding_relation(&relation)?,
+                object_kind: binding_object_kind(&object_kind)?,
+                object: selector(object_id),
+                metadata: metadata(None),
                 ..Default::default()
             })
             .await?
@@ -148,9 +155,10 @@ impl Layer1RpcClient {
         Ok(self
             .policy
             .attach_policy(pb::AttachPolicyRequest {
-                actor: MessageField::some(actor),
+                auth: auth(actor),
                 name,
                 cedar,
+                metadata: metadata(None),
                 ..Default::default()
             })
             .await?
@@ -165,14 +173,15 @@ impl Layer1RpcClient {
         Ok(self
             .policy
             .explain(pb::ExplainPolicyRequest {
-                actor: MessageField::some(actor),
-                principal_kind: args.principal_kind,
-                principal_id: args.principal_id,
-                action: args.action,
-                resource_kind: args.resource_kind,
-                resource_id: args.resource_id,
-                project_id: args.project_id,
+                auth: auth(actor),
+                principal_kind: identity_kind(&args.principal_kind)?,
+                principal: selector(args.principal_id),
+                action: policy_action(&args.action)?,
+                resource_kind: resource_kind(&args.resource_kind)?,
+                resource: selector(args.resource_id),
+                project: selector(args.project_id),
                 branch: args.branch,
+                metadata: metadata(None),
                 ..Default::default()
             })
             .await?
@@ -187,7 +196,8 @@ impl Layer1RpcClient {
         Ok(self
             .action
             .execute_action(pb::ExecuteActionRequest {
-                actor: MessageField::some(actor),
+                auth: auth(actor),
+                metadata: metadata(None),
                 ..request
             })
             .await?
@@ -202,8 +212,9 @@ impl Layer1RpcClient {
         Ok(self
             .audit
             .list_events(pb::ListEventsRequest {
-                actor: MessageField::some(actor),
-                project_id,
+                auth: auth(actor),
+                project: selector(project_id),
+                metadata: metadata(None),
                 ..Default::default()
             })
             .await?
@@ -214,6 +225,7 @@ impl Layer1RpcClient {
         Ok(self
             .scenario
             .run_scenario(pb::RunScenarioRequest {
+                metadata: metadata(None),
                 name,
                 ..Default::default()
             })
@@ -231,4 +243,93 @@ pub struct ExplainRequest {
     pub resource_id: String,
     pub project_id: String,
     pub branch: String,
+}
+
+pub fn action_kind(value: &str) -> Result<EnumValue<pb::ActionKind>> {
+    match value {
+        "git.commit_files" => Ok(EnumValue::from(pb::ActionKind::GitCommitFiles)),
+        other => bail!("unsupported POC action: {other}"),
+    }
+}
+
+pub fn selector(value: String) -> MessageField<pb::ResourceSelector> {
+    let mut selector = pb::ResourceSelector::default();
+    if Uuid::parse_str(&value).is_ok() {
+        selector.id = value;
+    } else {
+        selector.name = value;
+    }
+    MessageField::some(selector)
+}
+
+fn auth(actor: pb::Actor) -> MessageField<pb::AuthContext> {
+    MessageField::some(pb::AuthContext {
+        actor: MessageField::some(actor),
+        transport: "cli".to_string(),
+        ..Default::default()
+    })
+}
+
+fn metadata(correlation_id: Option<String>) -> MessageField<pb::RequestMetadata> {
+    MessageField::some(pb::RequestMetadata {
+        request_id: Uuid::new_v4().to_string(),
+        correlation_id: correlation_id.unwrap_or_default(),
+        ..Default::default()
+    })
+}
+
+fn identity_kind(value: &str) -> Result<EnumValue<pb::IdentityKind>> {
+    match value {
+        "User" | "user" => Ok(EnumValue::from(pb::IdentityKind::User)),
+        "Agent" | "agent" => Ok(EnumValue::from(pb::IdentityKind::Agent)),
+        other => bail!("unsupported identity kind: {other}"),
+    }
+}
+
+fn binding_subject_kind(value: &str) -> Result<EnumValue<pb::BindingSubjectKind>> {
+    match value {
+        "User" | "user" => Ok(EnumValue::from(pb::BindingSubjectKind::User)),
+        "Agent" | "agent" => Ok(EnumValue::from(pb::BindingSubjectKind::Agent)),
+        other => bail!("unsupported binding subject kind: {other}"),
+    }
+}
+
+fn binding_object_kind(value: &str) -> Result<EnumValue<pb::BindingObjectKind>> {
+    match value {
+        "Project" | "project" => Ok(EnumValue::from(pb::BindingObjectKind::Project)),
+        other => bail!("unsupported binding object kind: {other}"),
+    }
+}
+
+fn binding_relation(value: &str) -> Result<EnumValue<pb::BindingRelation>> {
+    match value {
+        "active_for" => Ok(EnumValue::from(pb::BindingRelation::ActiveFor)),
+        other => bail!("unsupported binding relation: {other}"),
+    }
+}
+
+fn policy_action(value: &str) -> Result<EnumValue<pb::PolicyAction>> {
+    match value {
+        "repo.read" => Ok(EnumValue::from(pb::PolicyAction::RepoRead)),
+        "repo.write" => Ok(EnumValue::from(pb::PolicyAction::RepoWrite)),
+        "project.manage" => Ok(EnumValue::from(pb::PolicyAction::ProjectManage)),
+        "agent.register" => Ok(EnumValue::from(pb::PolicyAction::AgentRegister)),
+        "agent.bind" => Ok(EnumValue::from(pb::PolicyAction::AgentBind)),
+        "audit.read" => Ok(EnumValue::from(pb::PolicyAction::AuditRead)),
+        "policy.explain" => Ok(EnumValue::from(pb::PolicyAction::PolicyExplain)),
+        "scenario.run" => Ok(EnumValue::from(pb::PolicyAction::ScenarioRun)),
+        other => bail!("unsupported policy action: {other}"),
+    }
+}
+
+fn resource_kind(value: &str) -> Result<EnumValue<pb::ResourceKind>> {
+    match value {
+        "Project" | "project" => Ok(EnumValue::from(pb::ResourceKind::Project)),
+        "Repository" | "repository" => Ok(EnumValue::from(pb::ResourceKind::Repository)),
+        "Branch" | "branch" => Ok(EnumValue::from(pb::ResourceKind::Branch)),
+        "Runtime" | "runtime" => Ok(EnumValue::from(pb::ResourceKind::Runtime)),
+        "Asset" | "asset" => Ok(EnumValue::from(pb::ResourceKind::Asset)),
+        "SecretRef" | "secret_ref" => Ok(EnumValue::from(pb::ResourceKind::SecretRef)),
+        other => bail!("unsupported resource kind: {other}"),
+    }
 }

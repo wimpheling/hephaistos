@@ -9,6 +9,8 @@ use anyhow::{Context, bail};
 pub struct Actor {
     pub identity_id: String,
     pub kind: String,
+    pub display_name: String,
+    pub transport: String,
 }
 
 #[derive(Debug, Clone)]
@@ -51,6 +53,8 @@ impl Layer1 {
         Ok(Actor {
             identity_id: user.identity_id,
             kind: "User".to_string(),
+            display_name: user.name,
+            transport: "cli".to_string(),
         })
     }
 
@@ -205,8 +209,12 @@ impl Layer1 {
         agent: &str,
         branch: &str,
         message: &str,
+        correlation_id: Option<&str>,
     ) -> anyhow::Result<ActionOutcome> {
-        let action_request_id = new_id();
+        let action_request_id = correlation_id
+            .filter(|value| !value.is_empty())
+            .map(ToString::to_string)
+            .unwrap_or_else(new_id);
         let project = self.store.project_by_name_or_id(project)?;
         let repo = self
             .store
@@ -362,7 +370,7 @@ impl Layer1 {
             id: new_id(),
             timestamp: now_rfc3339(),
             actor_identity_id: input.actor.identity_id.to_string(),
-            transport: "cli".to_string(),
+            transport: input.actor.transport.to_string(),
             action_name: input.action_name.to_string(),
             target_resource: input.target_resource.to_string(),
             decision: input.decision.to_string(),

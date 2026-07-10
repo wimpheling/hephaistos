@@ -36,7 +36,7 @@ pub fn names() -> &'static [&'static str] {
 fn agent_can_write_allowed_branch() -> anyhow::Result<ScenarioResult> {
     let (app, actor) = fixture(true, allow_dev_deny_main_policy())?;
     let outcome =
-        app.execute_git_commit_files(&actor, "demo", "demo", "coder", "dev", "change files")?;
+        app.execute_git_commit_files(&actor, "demo", "demo", "coder", "dev", "change files", None)?;
     ensure!(
         outcome.effect_created,
         "allowed action should create effect"
@@ -57,8 +57,15 @@ fn agent_can_write_allowed_branch() -> anyhow::Result<ScenarioResult> {
 
 fn agent_cannot_write_protected_branch() -> anyhow::Result<ScenarioResult> {
     let (app, actor) = fixture(true, allow_dev_deny_main_policy())?;
-    let outcome =
-        app.execute_git_commit_files(&actor, "demo", "demo", "coder", "main", "change files")?;
+    let outcome = app.execute_git_commit_files(
+        &actor,
+        "demo",
+        "demo",
+        "coder",
+        "main",
+        "change files",
+        None,
+    )?;
     ensure!(
         !outcome.effect_created,
         "denied action should not create effect"
@@ -77,7 +84,7 @@ fn agent_cannot_write_protected_branch() -> anyhow::Result<ScenarioResult> {
 fn unbound_agent_cannot_act_on_project() -> anyhow::Result<ScenarioResult> {
     let (app, actor) = fixture(false, allow_all_policy())?;
     let outcome =
-        app.execute_git_commit_files(&actor, "demo", "demo", "coder", "dev", "change files")?;
+        app.execute_git_commit_files(&actor, "demo", "demo", "coder", "dev", "change files", None)?;
     ensure!(
         !outcome.effect_created,
         "unbound agent should not create effect"
@@ -98,7 +105,15 @@ fn unbound_agent_cannot_act_on_project() -> anyhow::Result<ScenarioResult> {
 
 fn denied_action_records_audit_event() -> anyhow::Result<ScenarioResult> {
     let (app, actor) = fixture(true, allow_dev_deny_main_policy())?;
-    app.execute_git_commit_files(&actor, "demo", "demo", "coder", "main", "change files")?;
+    app.execute_git_commit_files(
+        &actor,
+        "demo",
+        "demo",
+        "coder",
+        "main",
+        "change files",
+        None,
+    )?;
     let events = app.audit_events(Some("demo"))?;
     ensure!(
         events
@@ -116,7 +131,7 @@ fn denied_action_records_audit_event() -> anyhow::Result<ScenarioResult> {
 
 fn successful_action_records_effect_trace() -> anyhow::Result<ScenarioResult> {
     let (app, actor) = fixture(true, allow_dev_deny_main_policy())?;
-    app.execute_git_commit_files(&actor, "demo", "demo", "coder", "dev", "change files")?;
+    app.execute_git_commit_files(&actor, "demo", "demo", "coder", "dev", "change files", None)?;
     let events = app.audit_events(Some("demo"))?;
     ensure!(
         events.iter().any(|event| {
@@ -143,6 +158,7 @@ fn secret_reference_is_not_logged() -> anyhow::Result<ScenarioResult> {
         "coder",
         "dev",
         "use SECRET_VALUE=do-not-log",
+        None,
     )?;
     let events = app.audit_events(Some("demo"))?;
     ensure!(

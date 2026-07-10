@@ -1,6 +1,6 @@
 use crate::Layer1;
 use crate::proto::hephaistos::v1 as pb;
-use crate::rpc_client::{ExplainRequest, Layer1RpcClient};
+use crate::rpc_client::{ExplainRequest, Layer1RpcClient, action_kind, selector};
 use crate::scenario;
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
@@ -267,10 +267,10 @@ pub async fn run() -> Result<()> {
                 .execute_action(
                     actor,
                     pb::ExecuteActionRequest {
-                        action_name: args.action_name,
-                        project_id: args.project,
-                        repository_id: args.repo,
-                        agent_id: args.agent,
+                        action_kind: action_kind(&args.action_name)?,
+                        project: selector(args.project),
+                        repository: selector(args.repo),
+                        agent: selector(args.agent),
                         branch: args.branch,
                         message: args.message,
                         ..Default::default()
