@@ -73,6 +73,14 @@ EveryEffectHasAudit ==
       audits[i].branch = e.branch /\
       audits[i].decision = "Succeeded"
 
+EveryDecisionHasAudit ==
+  \A d \in 1..Len(decisions):
+    \E i \in 1..Len(audits):
+      audits[i].decision_index = d /\
+      audits[i].agent = decisions[d].agent /\
+      audits[i].project = decisions[d].project /\
+      audits[i].branch = decisions[d].branch
+
 RevokedBindingsAreNotActive ==
   \A b \in revoked:
     b \notin bindings

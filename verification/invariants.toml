@@ -1,0 +1,29 @@
+[[invariant]]
+id = "denied_action_has_no_effect"
+tla = "DeniedActionsProduceNoEffects"
+kani = "cedar_deny_never_allows_effect"
+scenarios = ["agent_cannot_write_protected_branch", "unbound_agent_cannot_act_on_project"]
+
+[[invariant]]
+id = "effect_requires_allowed_decision"
+tla = "EveryEffectHasAllowedDecision"
+kani = "effect_requires_binding_and_cedar_allow"
+scenarios = ["agent_can_write_allowed_branch", "agent_cannot_write_protected_branch", "unbound_agent_cannot_act_on_project"]
+
+[[invariant]]
+id = "effect_has_audit"
+tla = "EveryEffectHasAudit"
+kani = "every_decision_requires_audit"
+scenarios = ["successful_action_records_effect_trace"]
+
+[[invariant]]
+id = "decision_has_audit"
+tla = "EveryDecisionHasAudit"
+kani = "every_decision_requires_audit"
+scenarios = ["denied_action_records_audit_event", "successful_action_records_effect_trace"]
+
+[[invariant]]
+id = "revoked_bindings_are_not_active"
+tla = "RevokedBindingsAreNotActive"
+status = "model_only"
+note = "Revocation exists in the TLA model before a Rust revoke operation exists."

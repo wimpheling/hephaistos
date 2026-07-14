@@ -1,0 +1,63 @@
+[[workflow]]
+id = "agent_write_allowed_on_dev"
+description = "A bound agent requests git.commit_files on dev and Cedar allows repo.write."
+steps = [
+    "identity.create_user",
+    "project.create",
+    "repo.register",
+    "agent.register",
+    "binding.create",
+    "policy.attach",
+    "action.execute.git_commit_files",
+]
+guarantees = [
+    "effect_requires_allowed_decision",
+    "effect_has_audit",
+    "decision_has_audit",
+]
+scenarios = [
+    "agent_can_write_allowed_branch",
+    "successful_action_records_effect_trace",
+]
+
+[[workflow]]
+id = "agent_write_denied_on_protected_branch"
+description = "A bound agent requests git.commit_files on main and Cedar denies repo.write."
+steps = [
+    "identity.create_user",
+    "project.create",
+    "repo.register",
+    "agent.register",
+    "binding.create",
+    "policy.attach",
+    "action.execute.git_commit_files",
+]
+guarantees = [
+    "denied_action_has_no_effect",
+    "effect_requires_allowed_decision",
+    "decision_has_audit",
+]
+scenarios = [
+    "agent_cannot_write_protected_branch",
+    "denied_action_records_audit_event",
+]
+
+[[workflow]]
+id = "unbound_agent_write_denied"
+description = "An agent with no active Agent->Project binding requests git.commit_files and is denied before effects."
+steps = [
+    "identity.create_user",
+    "project.create",
+    "repo.register",
+    "agent.register",
+    "policy.attach",
+    "action.execute.git_commit_files",
+]
+guarantees = [
+    "denied_action_has_no_effect",
+    "effect_requires_allowed_decision",
+    "decision_has_audit",
+]
+scenarios = [
+    "unbound_agent_cannot_act_on_project",
+]

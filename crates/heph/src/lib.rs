@@ -7,6 +7,10 @@ pub mod rpc_client;
 pub mod scenario;
 pub mod server;
 
+pub mod rules {
+    pub use heph_rules::*;
+}
+
 pub mod proto {
     connectrpc::include_generated!();
 }

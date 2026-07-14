@@ -43,3 +43,32 @@ jobs:
 
       - name: Check TLA+ model
         run: scripts/check-tla.sh
+
+      - name: Check verification map
+        run: scripts/check-verification-map.sh
+
+      - name: Check architecture report
+        run: scripts/generate-architecture-report.py --check
+
+  kani:
+    name: Kani rules verification
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install Kani
+        run: cargo install --locked kani-verifier
+
+      - name: Set up Kani
+        run: cargo kani setup
+
+      - name: Verify rules kernel
+        run: scripts/check-kani.sh

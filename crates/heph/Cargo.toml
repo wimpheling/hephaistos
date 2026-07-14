@@ -10,6 +10,7 @@ buffa.workspace = true
 cedar-policy.workspace = true
 clap = { workspace = true, features = ["derive", "env"] }
 connectrpc = { workspace = true, features = ["server", "client"] }
+heph-rules.workspace = true
 rusqlite = { workspace = true, features = ["bundled"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true

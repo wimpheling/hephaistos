@@ -884,6 +884,7 @@ dependencies = [
  "clap",
  "connectrpc",
  "connectrpc-build",
+ "heph-rules",
  "rusqlite",
  "serde",
  "serde_json",
@@ -893,6 +894,10 @@ dependencies = [
  "tokio",
  "uuid",
 ]
+
+[[package]]
+name = "heph-rules"
+version = "0.1.0"
 
 [[package]]
 name = "hex"

@@ -3,6 +3,10 @@ use crate::db::{
     Repository, Store, User, new_id, now_rfc3339,
 };
 use crate::policy::{self, PolicyRequest};
+use crate::rules::{
+    self, ActionKind, AuditObligation, EffectPermission, ExternalPolicyDecision, FailureCode,
+    IdentityKind, ResourceKind, RuleEffect, RuleInput,
+};
 use anyhow::{Context, bail};
 
 #[derive(Debug, Clone)]
@@ -229,17 +233,18 @@ impl Layer1 {
             "Project",
             &project.id,
         )?;
-        if !bound {
-            self.record_action_request(ActionRequestInput {
-                id: &action_request_id,
-                actor,
-                action_name: "git.commit_files",
-                project_id: &project.id,
-                repository_id: &repo.id,
-                agent_id: &agent.id,
+
+        let decision = if bound {
+            self.explain_policy(
+                "Agent",
+                &agent.name,
+                "repo.write",
+                "Repository",
+                &repo.name,
+                &project.id,
                 branch,
-                status: "Denied",
-            })?;
+            )?
+        } else {
             let decision = PolicyDecisionRecord {
                 id: new_id(),
                 principal_kind: "Agent".to_string(),
@@ -252,50 +257,39 @@ impl Layer1 {
                 reason: "missing active Agent->Project binding".to_string(),
             };
             self.store.insert_policy_decision(&decision)?;
-            self.record_event(EventInput {
-                actor,
-                action_name: "git.commit_files",
-                target_resource: &target,
-                decision: "Denied",
-                policy_ref: &decision.policy_ref,
-                input_summary: &redact(&format!(
-                    "agent={}, repo={}, branch={}, message={}",
-                    agent.name, repo.name, branch, message
-                )),
-                effect_summary: "",
-                failure_code: "UnboundAgent",
-                correlation_id: &action_request_id,
-                project_id: &project.id,
-            })?;
-            return Ok(ActionOutcome {
-                action_request_id,
-                decision,
-                effect_created: false,
-                effect_summary: String::new(),
-                failure_code: "UnboundAgent".to_string(),
-            });
-        }
-
-        let decision = self.explain_policy(
-            "Agent",
-            &agent.name,
-            "repo.write",
-            "Repository",
-            &repo.name,
-            &project.id,
-            branch,
-        )?;
-        let allowed = decision.decision == "Allow";
-        let (effect_created, effect_summary, failure_code, event_decision) = if allowed {
-            (
-                true,
-                format!("mock commit on {}/{}", repo.name, branch),
-                String::new(),
-                "Succeeded",
-            )
-        } else {
-            (false, String::new(), "PolicyDenied".to_string(), "Denied")
+            decision
         };
+
+        let rule_decision = rules::decide_action(RuleInput {
+            actor_kind: IdentityKind::Agent,
+            action_kind: ActionKind::GitCommitFiles,
+            resource_kind: ResourceKind::Repository,
+            has_active_binding: bound,
+            external_policy_decision: external_policy_decision(&decision),
+        });
+        debug_assert_eq!(rule_decision.audit_obligation, AuditObligation::Required);
+
+        let (effect_created, effect_summary, failure_code, event_decision) =
+            if rule_decision.effect_permission == EffectPermission::Allowed {
+                (
+                    true,
+                    format!("mock commit on {}/{}", repo.name, branch),
+                    String::new(),
+                    "Succeeded",
+                )
+            } else {
+                (
+                    false,
+                    String::new(),
+                    failure_code_text(rule_decision.failure_code),
+                    "Denied",
+                )
+            };
+        debug_assert_eq!(
+            effect_created,
+            rule_decision.effect == RuleEffect::Allow
+                && rule_decision.effect_permission == EffectPermission::Allowed
+        );
 
         self.record_action_request(ActionRequestInput {
             id: &action_request_id,
@@ -396,6 +390,23 @@ impl Layer1 {
             branch: input.branch.to_string(),
             status: input.status.to_string(),
         })
+    }
+}
+
+fn external_policy_decision(decision: &PolicyDecisionRecord) -> ExternalPolicyDecision {
+    if decision.decision == "Allow" {
+        ExternalPolicyDecision::Allow
+    } else {
+        ExternalPolicyDecision::Deny
+    }
+}
+
+fn failure_code_text(code: Option<FailureCode>) -> String {
+    match code {
+        Some(FailureCode::PolicyDenied) => "PolicyDenied".to_string(),
+        Some(FailureCode::UnboundAgent) => "UnboundAgent".to_string(),
+        Some(FailureCode::InvalidArgument) => "InvalidArgument".to_string(),
+        None => String::new(),
     }
 }
 
