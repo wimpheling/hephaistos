@@ -19,6 +19,28 @@ service AgentService {
   rpc RegisterAgent(RegisterAgentRequest) returns (RegisterAgentResponse);
 }
 
+service AgentDefinitionService {
+  rpc RegisterAgentDefinition(RegisterAgentDefinitionRequest) returns (RegisterAgentDefinitionResponse);
+}
+
+service AgentInstanceService {
+  rpc CreateAgentInstance(CreateAgentInstanceRequest) returns (CreateAgentInstanceResponse);
+  rpc UpgradeAgentInstance(UpgradeAgentInstanceRequest) returns (UpgradeAgentInstanceResponse);
+  rpc DeleteAgentInstance(DeleteAgentInstanceRequest) returns (DeleteAgentInstanceResponse);
+}
+
+service ResourceProviderService {
+  rpc RegisterResourceProviderDefinition(RegisterResourceProviderDefinitionRequest) returns (RegisterResourceProviderDefinitionResponse);
+  rpc CreateResourceProviderInstance(CreateResourceProviderInstanceRequest) returns (CreateResourceProviderInstanceResponse);
+  rpc AttachAgentInstanceResource(AttachAgentInstanceResourceRequest) returns (AttachAgentInstanceResourceResponse);
+  rpc DeleteResourceProviderInstance(DeleteResourceProviderInstanceRequest) returns (DeleteResourceProviderInstanceResponse);
+}
+
+service RuntimeService {
+  rpc StartAgent(StartAgentRequest) returns (StartAgentResponse);
+  rpc StopRuntime(StopRuntimeRequest) returns (StopRuntimeResponse);
+}
+
 service BindingService {
   rpc CreateBinding(CreateBindingRequest) returns (CreateBindingResponse);
 }
@@ -84,6 +106,16 @@ enum ActionKind {
   ACTION_KIND_AGENT_REGISTER = 4;
   ACTION_KIND_BINDING_CREATE = 5;
   ACTION_KIND_POLICY_ATTACH = 6;
+  ACTION_KIND_AGENT_DEFINITION_REGISTER = 7;
+  ACTION_KIND_AGENT_INSTANCE_CREATE = 8;
+  ACTION_KIND_RESOURCE_PROVIDER_DEFINITION_REGISTER = 9;
+  ACTION_KIND_RESOURCE_PROVIDER_INSTANCE_CREATE = 10;
+  ACTION_KIND_AGENT_INSTANCE_RESOURCE_ATTACH = 11;
+  ACTION_KIND_AGENT_START = 12;
+  ACTION_KIND_RUNTIME_STOP = 13;
+  ACTION_KIND_AGENT_INSTANCE_UPGRADE = 14;
+  ACTION_KIND_AGENT_INSTANCE_DELETE = 15;
+  ACTION_KIND_RESOURCE_PROVIDER_INSTANCE_DELETE = 16;
 }
 
 enum ResourceKind {
@@ -117,6 +149,67 @@ enum FailureCode {
   FAILURE_CODE_NOT_FOUND = 3;
   FAILURE_CODE_INVALID_ARGUMENT = 4;
   FAILURE_CODE_INTERNAL = 5;
+  FAILURE_CODE_CONCURRENT_VM_EXECUTION = 6;
+  FAILURE_CODE_REVISION_NOT_FOUND = 7;
+  FAILURE_CODE_REVISION_NOT_IMMUTABLE = 8;
+  FAILURE_CODE_INSTANCE_NOT_ACTIVE = 9;
+  FAILURE_CODE_MISSING_REQUIRED_RESOURCES = 10;
+  FAILURE_CODE_CAPABILITY_DENIED = 11;
+  FAILURE_CODE_RESOURCE_SCOPE_MISMATCH = 12;
+  FAILURE_CODE_RUNTIME_ACTIVE = 13;
+  FAILURE_CODE_DEFINITION_MISMATCH = 14;
+  FAILURE_CODE_RESOURCE_IN_USE = 15;
+  FAILURE_CODE_RESOURCE_NOT_ACTIVE = 16;
+  FAILURE_CODE_REVISION_MISMATCH = 17;
+}
+
+enum ResourceProviderKind {
+  RESOURCE_PROVIDER_KIND_UNSPECIFIED = 0;
+  RESOURCE_PROVIDER_KIND_SQLITE = 1;
+  RESOURCE_PROVIDER_KIND_FILESYSTEM = 2;
+  RESOURCE_PROVIDER_KIND_CDN = 3;
+  RESOURCE_PROVIDER_KIND_OBJECT_STORE = 4;
+  RESOURCE_PROVIDER_KIND_QUEUE = 5;
+  RESOURCE_PROVIDER_KIND_VECTOR_STORE = 6;
+  RESOURCE_PROVIDER_KIND_CUSTOM = 7;
+}
+
+enum AgentInstanceStatus {
+  AGENT_INSTANCE_STATUS_UNSPECIFIED = 0;
+  AGENT_INSTANCE_STATUS_ACTIVE = 1;
+  AGENT_INSTANCE_STATUS_DELETING = 2;
+  AGENT_INSTANCE_STATUS_DELETED = 3;
+}
+
+enum ResourceOwnership {
+  RESOURCE_OWNERSHIP_UNSPECIFIED = 0;
+  RESOURCE_OWNERSHIP_EXCLUSIVE = 1;
+  RESOURCE_OWNERSHIP_SHARED = 2;
+}
+
+enum ResourceProviderInstanceStatus {
+  RESOURCE_PROVIDER_INSTANCE_STATUS_UNSPECIFIED = 0;
+  RESOURCE_PROVIDER_INSTANCE_STATUS_READY = 1;
+  RESOURCE_PROVIDER_INSTANCE_STATUS_RETAINED = 2;
+  RESOURCE_PROVIDER_INSTANCE_STATUS_DESTROYED = 3;
+  RESOURCE_PROVIDER_INSTANCE_STATUS_FAILED = 4;
+}
+
+enum RuntimeInstanceStatus {
+  RUNTIME_INSTANCE_STATUS_UNSPECIFIED = 0;
+  RUNTIME_INSTANCE_STATUS_PROVISIONING = 1;
+  RUNTIME_INSTANCE_STATUS_ACTIVE = 2;
+  RUNTIME_INSTANCE_STATUS_STOPPED = 3;
+  RUNTIME_INSTANCE_STATUS_FAILED = 4;
+}
+
+enum AgentRunStatus {
+  AGENT_RUN_STATUS_UNSPECIFIED = 0;
+  AGENT_RUN_STATUS_STARTING = 1;
+  AGENT_RUN_STATUS_RUNNING = 2;
+  AGENT_RUN_STATUS_COMPLETED = 3;
+  AGENT_RUN_STATUS_STOPPED = 4;
+  AGENT_RUN_STATUS_FAILED = 5;
 }
 
 message RequestMetadata {
@@ -197,6 +290,145 @@ message RegisterAgentRequest {
 message RegisterAgentResponse {
   Agent agent = 1;
   Identity identity = 2;
+}
+
+message RegisterAgentDefinitionRequest {
+  AuthContext auth = 1;
+  ResourceSelector project = 2;
+  ResourceSelector repository = 3;
+  string source_ref = 4;
+  string manifest_path = 5;
+  RequestMetadata metadata = 6;
+}
+
+message RegisterAgentDefinitionResponse {
+  AgentDefinition agent_definition = 1;
+  AgentRevision agent_revision = 2;
+}
+
+message CreateAgentInstanceRequest {
+  AuthContext auth = 1;
+  ResourceSelector project = 2;
+  ResourceSelector repository = 3;
+  ResourceSelector agent_definition = 4;
+  ResourceSelector agent_revision = 5;
+  string name = 6;
+  string config_json = 7;
+  RequestMetadata metadata = 8;
+}
+
+message UpgradeAgentInstanceRequest {
+  AuthContext auth = 1;
+  ResourceSelector project = 2;
+  ResourceSelector repository = 3;
+  ResourceSelector agent_instance = 4;
+  ResourceSelector target_revision = 5;
+  RequestMetadata metadata = 6;
+}
+
+message UpgradeAgentInstanceResponse {
+  AgentInstance agent_instance = 1;
+  AgentRevision previous_revision = 2;
+  AgentRevision target_revision = 3;
+}
+
+message DeleteAgentInstanceRequest {
+  AuthContext auth = 1;
+  ResourceSelector project = 2;
+  ResourceSelector agent_instance = 3;
+  RequestMetadata metadata = 4;
+}
+
+message DeleteAgentInstanceResponse {
+  AgentInstance agent_instance = 1;
+  repeated string destroyed_resource_instance_ids = 2;
+  repeated string retained_resource_instance_ids = 3;
+}
+
+message CreateAgentInstanceResponse {
+  AgentInstance agent_instance = 1;
+  Identity identity = 2;
+}
+
+message RegisterResourceProviderDefinitionRequest {
+  AuthContext auth = 1;
+  string name = 2;
+  ResourceProviderKind kind = 3;
+  string plugin_ref = 4;
+  repeated string capabilities = 5;
+  RequestMetadata metadata = 6;
+}
+
+message RegisterResourceProviderDefinitionResponse {
+  ResourceProviderDefinition resource_provider_definition = 1;
+}
+
+message CreateResourceProviderInstanceRequest {
+  AuthContext auth = 1;
+  ResourceSelector project = 2;
+  ResourceSelector resource_provider_definition = 3;
+  string name = 4;
+  string config_json = 5;
+  repeated string secret_refs = 6;
+  ResourceOwnership ownership = 7;
+  bool destroy_with_owner = 8;
+  RequestMetadata metadata = 9;
+}
+
+message CreateResourceProviderInstanceResponse {
+  ResourceProviderInstance resource_provider_instance = 1;
+}
+
+message AttachAgentInstanceResourceRequest {
+  AuthContext auth = 1;
+  ResourceSelector project = 2;
+  ResourceSelector agent_instance = 3;
+  ResourceSelector resource_provider_instance = 4;
+  string surface_name = 5;
+  repeated string capabilities = 6;
+  RequestMetadata metadata = 7;
+}
+
+message AttachAgentInstanceResourceResponse {
+  AgentInstanceResourceAttachment attachment = 1;
+}
+
+message DeleteResourceProviderInstanceRequest {
+  AuthContext auth = 1;
+  ResourceSelector project = 2;
+  ResourceSelector resource_provider_instance = 3;
+  RequestMetadata metadata = 4;
+}
+
+message DeleteResourceProviderInstanceResponse {
+  ResourceProviderInstance resource_provider_instance = 1;
+}
+
+message StartAgentRequest {
+  AuthContext auth = 1;
+  ResourceSelector project = 2;
+  ResourceSelector agent_instance = 3;
+  RequestMetadata metadata = 4;
+}
+
+message StartAgentResponse {
+  RuntimeInstance runtime_instance = 1;
+  AgentRun agent_run = 2;
+  bool started = 3;
+  FailureCode failure_code = 4;
+  ErrorInfo error = 5;
+}
+
+message StopRuntimeRequest {
+  AuthContext auth = 1;
+  ResourceSelector project = 2;
+  ResourceSelector runtime_instance = 3;
+  RequestMetadata metadata = 4;
+}
+
+message StopRuntimeResponse {
+  RuntimeInstance runtime_instance = 1;
+  AgentRun agent_run = 2;
 }
 
 message CreateBindingRequest {
@@ -318,6 +550,103 @@ message Agent {
   string id = 1;
   string identity_id = 2;
   string name = 3;
+}
+
+message AgentDefinition {
+  string id = 1;
+  string repository_id = 2;
+  string name = 3;
+  string manifest_path = 4;
+  string created_at = 5;
+}
+
+message RequiredResource {
+  string surface = 1;
+  ResourceProviderKind provider_kind = 2;
+  repeated string capabilities = 3;
+}
+
+message AgentRevision {
+  string id = 1;
+  string agent_definition_id = 2;
+  string source_ref = 3;
+  string commit_oid = 4;
+  string manifest_blob_oid = 5;
+  string entrypoint = 6;
+  string runtime_profile = 7;
+  repeated RequiredResource required_resources = 8;
+  string imported_at = 9;
+}
+
+message AgentInstance {
+  string id = 1;
+  string agent_revision_id = 2;
+  string project_id = 3;
+  string identity_id = 4;
+  string name = 5;
+  string config_json = 6;
+  AgentInstanceStatus status = 7;
+  string created_at = 8;
+  string deleted_at = 9;
+}
+
+message ResourceProviderDefinition {
+  string id = 1;
+  string name = 2;
+  ResourceProviderKind kind = 3;
+  string plugin_ref = 4;
+  repeated string capabilities = 5;
+}
+
+message ResourceProviderInstance {
+  string id = 1;
+  string resource_provider_definition_id = 2;
+  string project_id = 3;
+  string name = 4;
+  string config_json = 5;
+  repeated string secret_refs = 6;
+  ResourceOwnership ownership = 7;
+  bool destroy_with_owner = 8;
+  ResourceProviderInstanceStatus status = 9;
+  string handle_json = 10;
+  string created_at = 11;
+  string destroyed_at = 12;
+}
+
+message AgentInstanceResourceAttachment {
+  string id = 1;
+  string agent_instance_id = 2;
+  string resource_provider_instance_id = 3;
+  string surface_name = 4;
+  repeated string capabilities = 5;
+  string status = 6;
+  string attached_at = 7;
+  string detached_at = 8;
+}
+
+message RuntimeInstance {
+  string id = 1;
+  string agent_instance_id = 2;
+  string agent_revision_id = 3;
+  string backend = 4;
+  string workspace_path = 5;
+  RuntimeInstanceStatus status = 6;
+  string started_at = 7;
+  string stopped_at = 8;
+  string failure_reason = 9;
+}
+
+message AgentRun {
+  string id = 1;
+  string runtime_instance_id = 2;
+  string agent_instance_id = 3;
+  string agent_revision_id = 4;
+  AgentRunStatus status = 5;
+  uint32 process_id = 6;
+  string started_at = 7;
+  string finished_at = 8;
+  int32 exit_code = 9;
+  string failure_reason = 10;
 }
 
 message Binding {

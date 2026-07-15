@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MAP = ROOT / "verification" / "invariants.toml"
 TLA = ROOT / "formal" / "tla" / "Layer1ControlPlane.tla"
 TLA_CFG = ROOT / "formal" / "tla" / "Layer1ControlPlane.cfg"
-KANI_SRC = ROOT / "crates" / "heph-rules" / "src" / "lib.rs"
+KANI_SRC = ROOT / "crates" / "heph-rules" / "src"
 SCENARIO_SRC = ROOT / "crates" / "heph" / "src" / "scenario.rs"
 WORKFLOWS = ROOT / "verification" / "workflows.toml"
 
@@ -136,7 +136,8 @@ def configured_tla_invariants(config: str) -> list[str]:
 
 
 def symbol_exists(path: Path, name: str) -> bool:
-    return re.search(rf"(?m)^\s*fn\s+{re.escape(name)}\s*\(", path.read_text()) is not None
+    source = "\n".join(file.read_text() for file in sorted(path.rglob("*.rs")))
+    return re.search(rf"(?m)^\s*fn\s+{re.escape(name)}\s*\(", source) is not None
 
 
 def scenario_names() -> set[str]:

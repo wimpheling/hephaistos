@@ -14,31 +14,37 @@ Important boundary: this is traceable verification, not a full end-to-end formal
 | Layer | Role | Checked By |
 | --- | --- | --- |
 | TLA+ | Abstract state-machine invariants across Layer 1 transitions | `scripts/check-tla.sh` |
-| `heph-rules` | Pure Rust decision kernel around binding, Cedar result, effect permission, audit obligation, and failure code | `scripts/check-kani.sh` |
-| Rust scenarios | Concrete app traces through SQLite, Cedar, action request, and audit persistence | `cargo test --workspace` |
+| `heph-rules` | Pure Rust decisions for authorization and agent/resource/runtime lifecycle guards | `scripts/check-kani.sh` |
+| Rust scenarios | Concrete app traces through Git, SQLite, resources, runtime records, Cedar, and audit persistence | `cargo test --workspace` |
 | Verification map | Links invariants, proofs, scenarios, and workflows | `scripts/check-verification-map.sh` |
 
 ## Rules Kernel
 
-Source: `crates/heph-rules/src/lib.rs`
+Source: `crates/heph-rules/src/`
 
-Decision entrypoint: `decide_action(input: RuleInput) -> RuleDecision`.
+Decision entrypoints:
 
-Current decision rules:
+| Function | Rule |
+| --- | --- |
+| `decide_action` | Authorize the original git.commit_files effect from binding and Cedar inputs. |
+| `decide_instance_create` | Require valid configuration and an existing immutable agent revision. |
+| `decide_resource_attach` | Require an active instance, project scope, a live provider, a free declared surface, and allowed capabilities. |
+| `decide_runtime_activation` | Require the runtime record to use the instance's pinned revision. |
+| `decide_agent_start` | Require an active instance, retained revision, complete resources, and no active runtime. |
+| `decide_instance_upgrade` | Require an idle active instance and a target revision from the same definition. |
+| `plan_instance_delete` | Derive whether runtime stop and resource detach cleanup are required before deletion. |
+| `decide_delete_finalize` | Forbid the Deleted state while runtime or attachment dependencies remain. |
+| `decide_resource_delete` | Forbid provider destruction while it has active attachments. |
 
-1. Unsupported action shape is denied with `InvalidArgument`.
-2. Missing active binding is denied with `UnboundAgent`.
-3. External Cedar denial is denied with `PolicyDenied`.
-4. Only a supported agent `git.commit_files` request against a repository with an active binding and Cedar `Allow` may permit an effect.
-5. Every decision requires an audit obligation.
-
-Rule input fields:
-
-- `actor_kind`
-- `action_kind`
-- `resource_kind`
-- `has_active_binding`
-- `external_policy_decision`
+Rule inputs:
+- `RuleInput`: `actor_kind`, `action_kind`, `resource_kind`, `has_active_binding`, `external_policy_decision`
+- `InstanceCreateInput`: `revision_exists`, `revision_is_immutable`, `config_is_valid`
+- `ResourceAttachInput`: `instance_is_active`, `same_project`, `provider_is_ready`, `surface_is_declared`, `surface_is_unattached`, `capabilities_allowed`
+- `RuntimeActivationInput`: `runtime_revision_matches_instance`
+- `AgentStartInput`: `instance_is_active`, `revision_is_available`, `requirements_satisfied`, `active_runtime_exists`
+- `InstanceUpgradeInput`: `instance_is_active`, `target_revision_exists`, `same_definition`, `active_runtime_exists`
+- `InstanceDeleteInput`: `instance_is_active`, `active_runtime_exists`, `active_attachments_exist`
+- `ResourceDeleteInput`: `resource_is_active`, `active_attachments_exist`
 
 Rule decision fields:
 
@@ -54,6 +60,15 @@ Kani proof harnesses:
 - `effect_requires_binding_and_cedar_allow`
 - `every_decision_requires_audit`
 - `unsupported_action_is_denied`
+- `active_runtime_blocks_agent_start`
+- `instance_creation_requires_immutable_revision`
+- `resource_attachment_requires_scope_and_capability`
+- `agent_start_requires_revision_resources_and_idle_runtime`
+- `instance_upgrade_requires_same_definition_and_idle_runtime`
+- `instance_delete_plan_covers_runtime_and_attachments`
+- `deletion_cannot_finalize_with_live_dependencies`
+- `resource_deletion_requires_no_active_attachments`
+- `runtime_activation_preserves_instance_revision_pin`
 
 ## Invariants And Guarantees
 
@@ -64,6 +79,14 @@ Kani proof harnesses:
 | effect_has_audit | active | `EveryEffectHasAudit` | `every_decision_requires_audit` | `successful_action_records_effect_trace` |  |
 | decision_has_audit | active | `EveryDecisionHasAudit` | `every_decision_requires_audit` | `denied_action_records_audit_event`, `successful_action_records_effect_trace` |  |
 | revoked_bindings_are_not_active | model_only | `RevokedBindingsAreNotActive` | - | - | Revocation exists in the TLA model before a Rust revoke operation exists. |
+| instance_has_one_immutable_revision | active | `KnownInstanceHasOneImmutableRevision` | `instance_creation_requires_immutable_revision` | `blogger_revision_resource_runtime_lifecycle` |  |
+| instance_definition_is_stable | active | `InstanceDefinitionIsStable` | `instance_upgrade_requires_same_definition_and_idle_runtime` | `blogger_revision_resource_runtime_lifecycle` |  |
+| one_active_runtime_per_agent_instance | active | `OneActiveRuntimePerAgentInstance` | `active_runtime_blocks_agent_start` | `blogger_revision_resource_runtime_lifecycle` |  |
+| runtime_uses_instance_revision_pin | active | `RuntimeUsesPinnedRevision` | `runtime_activation_preserves_instance_revision_pin` | `blogger_revision_resource_runtime_lifecycle` |  |
+| attached_resources_remain_live | active | `AttachmentUsesLiveResource` | `resource_deletion_requires_no_active_attachments` | `blogger_revision_resource_runtime_lifecycle` |  |
+| one_resource_per_instance_surface | active | `OneResourcePerInstanceSurface` | `resource_attachment_requires_scope_and_capability` | `blogger_revision_resource_runtime_lifecycle` |  |
+| deleted_instance_has_no_live_dependencies | active | `DeletedInstanceHasNoLiveDependencies` | `deletion_cannot_finalize_with_live_dependencies` | `blogger_revision_resource_runtime_lifecycle` |  |
+| branch_has_one_current_revision | model_only | `BranchHasOneRevision` | - | - | Git resolves one commit per imported source ref; Rust stores immutable commit IDs rather than mutable branch heads. |
 
 ## Workflows
 
@@ -140,12 +163,51 @@ Scenarios:
 
 - `unbound_agent_cannot_act_on_project`
 
+### `blogger_instance_runtime_lifecycle`
+
+A repository manifest becomes immutable revisions; instances pin, attach resources, run, upgrade explicitly, and delete through cleanup states.
+
+Steps:
+
+- `identity.create_user`
+- `project.create`
+- `repo.register`
+- `agent_revision.import.v1`
+- `agent_instance.create.pinned_to_v1`
+- `repository.head.move_to_v2`
+- `agent_revision.import.v2`
+- `resource_provider_definition.register`
+- `resource_provider_instance.create`
+- `agent_instance_resource.attach`
+- `resource_provider_instance.delete_while_attached.denied`
+- `agent.start`
+- `agent.start.concurrent.denied`
+- `runtime.stop`
+- `agent_instance.upgrade_to_v2`
+- `agent.start.v2`
+- `agent_instance.delete`
+- `resource_provider_instance.delete_retained`
+
+Guarantees:
+
+- `instance_has_one_immutable_revision`
+- `instance_definition_is_stable`
+- `one_active_runtime_per_agent_instance`
+- `runtime_uses_instance_revision_pin`
+- `attached_resources_remain_live`
+- `one_resource_per_instance_surface`
+- `deleted_instance_has_no_live_dependencies`
+
+Scenarios:
+
+- `blogger_revision_resource_runtime_lifecycle`
+
 ## Coverage Snapshot
 
-- TLA/Kani/scenario invariant mappings: 4
-- Model-only invariants: 1
-- Workflows: 3
-- Kani proofs: 5
+- TLA/Kani/scenario invariant mappings: 11
+- Model-only invariants: 2
+- Workflows: 4
+- Kani proofs: 14
 
 Regenerate this report with:
 

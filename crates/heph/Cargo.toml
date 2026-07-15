@@ -17,6 +17,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 time = { workspace = true, features = ["formatting", "macros"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+toml.workspace = true
 uuid = { workspace = true, features = ["v4", "serde"] }
 
 [build-dependencies]

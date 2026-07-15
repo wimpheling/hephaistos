@@ -7,8 +7,20 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 INVARIANTS = ROOT / "verification" / "invariants.toml"
 WORKFLOWS = ROOT / "verification" / "workflows.toml"
-RULES_SRC = ROOT / "crates" / "heph-rules" / "src" / "lib.rs"
+RULES_SRC = ROOT / "crates" / "heph-rules" / "src"
 REPORT = ROOT / "verification" / "ARCHITECTURE_REPORT.md"
+
+RULE_DESCRIPTIONS = {
+    "decide_action": "Authorize the original git.commit_files effect from binding and Cedar inputs.",
+    "decide_instance_create": "Require valid configuration and an existing immutable agent revision.",
+    "decide_resource_attach": "Require an active instance, project scope, a live provider, a free declared surface, and allowed capabilities.",
+    "decide_runtime_activation": "Require the runtime record to use the instance's pinned revision.",
+    "decide_agent_start": "Require an active instance, retained revision, complete resources, and no active runtime.",
+    "decide_instance_upgrade": "Require an idle active instance and a target revision from the same definition.",
+    "plan_instance_delete": "Derive whether runtime stop and resource detach cleanup are required before deletion.",
+    "decide_delete_finalize": "Forbid the Deleted state while runtime or attachment dependencies remain.",
+    "decide_resource_delete": "Forbid provider destruction while it has active attachments.",
+}
 
 
 def main() -> int:
@@ -55,30 +67,32 @@ def render_report() -> str:
             "| Layer | Role | Checked By |",
             "| --- | --- | --- |",
             "| TLA+ | Abstract state-machine invariants across Layer 1 transitions | `scripts/check-tla.sh` |",
-            "| `heph-rules` | Pure Rust decision kernel around binding, Cedar result, effect permission, audit obligation, and failure code | `scripts/check-kani.sh` |",
-            "| Rust scenarios | Concrete app traces through SQLite, Cedar, action request, and audit persistence | `cargo test --workspace` |",
+            "| `heph-rules` | Pure Rust decisions for authorization and agent/resource/runtime lifecycle guards | `scripts/check-kani.sh` |",
+            "| Rust scenarios | Concrete app traces through Git, SQLite, resources, runtime records, Cedar, and audit persistence | `cargo test --workspace` |",
             "| Verification map | Links invariants, proofs, scenarios, and workflows | `scripts/check-verification-map.sh` |",
             "",
             "## Rules Kernel",
             "",
-            "Source: `crates/heph-rules/src/lib.rs`",
+            "Source: `crates/heph-rules/src/`",
             "",
-            "Decision entrypoint: `decide_action(input: RuleInput) -> RuleDecision`.",
+            "Decision entrypoints:",
             "",
-            "Current decision rules:",
-            "",
-            "1. Unsupported action shape is denied with `InvalidArgument`.",
-            "2. Missing active binding is denied with `UnboundAgent`.",
-            "3. External Cedar denial is denied with `PolicyDenied`.",
-            "4. Only a supported agent `git.commit_files` request against a repository with an active binding and Cedar `Allow` may permit an effect.",
-            "5. Every decision requires an audit obligation.",
-            "",
-            "Rule input fields:",
-            "",
+            "| Function | Rule |",
+            "| --- | --- |",
         ]
     )
-    for field in rules["input_fields"]:
-        lines.append(f"- `{field}`")
+    for entrypoint in rules["entrypoints"]:
+        lines.append(
+            f"| `{entrypoint}` | {RULE_DESCRIPTIONS.get(entrypoint, 'Pure lifecycle decision.')} |"
+        )
+    lines.extend(
+        [
+            "",
+            "Rule inputs:",
+        ]
+    )
+    for struct_name, fields in rules["input_structs"].items():
+        lines.append(f"- `{struct_name}`: " + ", ".join(f"`{field}`" for field in fields))
     lines.extend(["", "Rule decision fields:", ""])
     for field in rules["decision_fields"]:
         lines.append(f"- `{field}`")
@@ -158,10 +172,14 @@ def render_report() -> str:
     return "\n".join(lines)
 
 
-def read_rules_summary() -> dict[str, list[str]]:
-    src = RULES_SRC.read_text()
+def read_rules_summary() -> dict[str, object]:
+    src = "\n".join(path.read_text() for path in sorted(RULES_SRC.rglob("*.rs")))
     return {
-        "input_fields": struct_fields(src, "RuleInput"),
+        "entrypoints": re.findall(r"(?m)^pub fn ((?:decide|plan)_[a-z0-9_]+)\s*\(", src),
+        "input_structs": {
+            name: struct_fields(src, name)
+            for name in re.findall(r"(?m)^pub struct ([A-Za-z]+Input) \{", src)
+        },
         "decision_fields": struct_fields(src, "RuleDecision"),
         "kani_proofs": re.findall(
             r"(?ms)#\[kani::proof\]\s*fn\s+([a-z][a-z0-9_]+)\s*\(",

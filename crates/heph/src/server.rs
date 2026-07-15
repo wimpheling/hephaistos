@@ -24,6 +24,10 @@ pub async fn serve(addr: &str, app: Layer1) -> Result<()> {
         .add_service::<_, pb::ProjectServiceRegisterMarker>(rpc.clone())
         .add_service::<_, pb::RepositoryServiceRegisterMarker>(rpc.clone())
         .add_service::<_, pb::AgentServiceRegisterMarker>(rpc.clone())
+        .add_service::<_, pb::AgentDefinitionServiceRegisterMarker>(rpc.clone())
+        .add_service::<_, pb::AgentInstanceServiceRegisterMarker>(rpc.clone())
+        .add_service::<_, pb::ResourceProviderServiceRegisterMarker>(rpc.clone())
+        .add_service::<_, pb::RuntimeServiceRegisterMarker>(rpc.clone())
         .add_service::<_, pb::BindingServiceRegisterMarker>(rpc.clone())
         .add_service::<_, pb::PolicyServiceRegisterMarker>(rpc.clone())
         .add_service::<_, pb::ActionServiceRegisterMarker>(rpc.clone())
@@ -158,6 +162,338 @@ impl pb::AgentService for RpcLayer1 {
             Response::ok(pb::RegisterAgentResponse {
                 agent: MessageField::some(to_pb_agent(agent)),
                 identity: MessageField::some(to_pb_identity(identity)),
+                ..Default::default()
+            })
+        }
+    }
+}
+
+impl pb::AgentDefinitionService for RpcLayer1 {
+    fn register_agent_definition<'a>(
+        &'a self,
+        _ctx: RequestContext,
+        request: ServiceRequest<'_, pb::RegisterAgentDefinitionRequest>,
+    ) -> impl Future<
+        Output = ServiceResult<
+            impl connectrpc::Encodable<pb::RegisterAgentDefinitionResponse> + Send + use<'a>,
+        >,
+    > + Send {
+        async move {
+            let request = request.to_owned_message();
+            let actor = auth_from_field(request.auth)?;
+            let project = selector_value(request.project, "project")?;
+            let repository = selector_value(request.repository, "repository")?;
+            let (definition, revision) = self
+                .app
+                .register_agent_definition(
+                    &actor,
+                    &project,
+                    &repository,
+                    &request.source_ref,
+                    &request.manifest_path,
+                )
+                .map_err(internal_error)?;
+            Response::ok(pb::RegisterAgentDefinitionResponse {
+                agent_definition: MessageField::some(to_pb_agent_definition(definition)),
+                agent_revision: MessageField::some(to_pb_agent_revision(revision)),
+                ..Default::default()
+            })
+        }
+    }
+}
+
+impl pb::AgentInstanceService for RpcLayer1 {
+    fn create_agent_instance<'a>(
+        &'a self,
+        _ctx: RequestContext,
+        request: ServiceRequest<'_, pb::CreateAgentInstanceRequest>,
+    ) -> impl Future<
+        Output = ServiceResult<
+            impl connectrpc::Encodable<pb::CreateAgentInstanceResponse> + Send + use<'a>,
+        >,
+    > + Send {
+        async move {
+            let request = request.to_owned_message();
+            let actor = auth_from_field(request.auth)?;
+            let project = selector_value(request.project, "project")?;
+            let repository = selector_value(request.repository, "repository")?;
+            let definition = selector_value(request.agent_definition, "agent definition")?;
+            let revision = selector_value(request.agent_revision, "agent revision")?;
+            let (instance, identity) = self
+                .app
+                .create_agent_instance(
+                    &actor,
+                    &project,
+                    &repository,
+                    &definition,
+                    &revision,
+                    &request.name,
+                    &request.config_json,
+                )
+                .map_err(internal_error)?;
+            Response::ok(pb::CreateAgentInstanceResponse {
+                agent_instance: MessageField::some(to_pb_agent_instance(instance)),
+                identity: MessageField::some(to_pb_identity(identity)),
+                ..Default::default()
+            })
+        }
+    }
+
+    fn upgrade_agent_instance<'a>(
+        &'a self,
+        _ctx: RequestContext,
+        request: ServiceRequest<'_, pb::UpgradeAgentInstanceRequest>,
+    ) -> impl Future<
+        Output = ServiceResult<
+            impl connectrpc::Encodable<pb::UpgradeAgentInstanceResponse> + Send + use<'a>,
+        >,
+    > + Send {
+        async move {
+            let request = request.to_owned_message();
+            let actor = auth_from_field(request.auth)?;
+            let project = selector_value(request.project, "project")?;
+            let repository = selector_value(request.repository, "repository")?;
+            let instance = selector_value(request.agent_instance, "agent instance")?;
+            let target = selector_value(request.target_revision, "target revision")?;
+            let (instance, previous, target) = self
+                .app
+                .upgrade_agent_instance(&actor, &project, &repository, &instance, &target)
+                .map_err(internal_error)?;
+            Response::ok(pb::UpgradeAgentInstanceResponse {
+                agent_instance: MessageField::some(to_pb_agent_instance(instance)),
+                previous_revision: MessageField::some(to_pb_agent_revision(previous)),
+                target_revision: MessageField::some(to_pb_agent_revision(target)),
+                ..Default::default()
+            })
+        }
+    }
+
+    fn delete_agent_instance<'a>(
+        &'a self,
+        _ctx: RequestContext,
+        request: ServiceRequest<'_, pb::DeleteAgentInstanceRequest>,
+    ) -> impl Future<
+        Output = ServiceResult<
+            impl connectrpc::Encodable<pb::DeleteAgentInstanceResponse> + Send + use<'a>,
+        >,
+    > + Send {
+        async move {
+            let request = request.to_owned_message();
+            let actor = auth_from_field(request.auth)?;
+            let project = selector_value(request.project, "project")?;
+            let instance = selector_value(request.agent_instance, "agent instance")?;
+            let outcome = self
+                .app
+                .delete_agent_instance(&actor, &project, &instance)
+                .map_err(internal_error)?;
+            Response::ok(pb::DeleteAgentInstanceResponse {
+                agent_instance: MessageField::some(to_pb_agent_instance(outcome.instance)),
+                destroyed_resource_instance_ids: outcome.destroyed_resource_instance_ids,
+                retained_resource_instance_ids: outcome.retained_resource_instance_ids,
+                ..Default::default()
+            })
+        }
+    }
+}
+
+impl pb::ResourceProviderService for RpcLayer1 {
+    fn register_resource_provider_definition<'a>(
+        &'a self,
+        _ctx: RequestContext,
+        request: ServiceRequest<'_, pb::RegisterResourceProviderDefinitionRequest>,
+    ) -> impl Future<
+        Output = ServiceResult<
+            impl connectrpc::Encodable<pb::RegisterResourceProviderDefinitionResponse> + Send + use<'a>,
+        >,
+    > + Send {
+        async move {
+            let request = request.to_owned_message();
+            let actor = auth_from_field(request.auth)?;
+            let kind = resource_provider_kind_to_domain(request.kind)?;
+            let definition = self
+                .app
+                .register_resource_provider_definition(
+                    &actor,
+                    &request.name,
+                    kind,
+                    &request.plugin_ref,
+                    &request.capabilities,
+                )
+                .map_err(internal_error)?;
+            Response::ok(pb::RegisterResourceProviderDefinitionResponse {
+                resource_provider_definition: MessageField::some(
+                    to_pb_resource_provider_definition(definition),
+                ),
+                ..Default::default()
+            })
+        }
+    }
+
+    fn create_resource_provider_instance<'a>(
+        &'a self,
+        _ctx: RequestContext,
+        request: ServiceRequest<'_, pb::CreateResourceProviderInstanceRequest>,
+    ) -> impl Future<
+        Output = ServiceResult<
+            impl connectrpc::Encodable<pb::CreateResourceProviderInstanceResponse> + Send + use<'a>,
+        >,
+    > + Send {
+        async move {
+            let request = request.to_owned_message();
+            let actor = auth_from_field(request.auth)?;
+            let project = selector_value(request.project, "project")?;
+            let definition = selector_value(
+                request.resource_provider_definition,
+                "resource provider definition",
+            )?;
+            let instance = self
+                .app
+                .create_resource_provider_instance(
+                    &actor,
+                    &project,
+                    &definition,
+                    &request.name,
+                    &request.config_json,
+                    &request.secret_refs,
+                    resource_ownership_to_domain(request.ownership)?,
+                    request.destroy_with_owner,
+                )
+                .map_err(internal_error)?;
+            Response::ok(pb::CreateResourceProviderInstanceResponse {
+                resource_provider_instance: MessageField::some(to_pb_resource_provider_instance(
+                    instance,
+                )),
+                ..Default::default()
+            })
+        }
+    }
+
+    fn attach_agent_instance_resource<'a>(
+        &'a self,
+        _ctx: RequestContext,
+        request: ServiceRequest<'_, pb::AttachAgentInstanceResourceRequest>,
+    ) -> impl Future<
+        Output = ServiceResult<
+            impl connectrpc::Encodable<pb::AttachAgentInstanceResourceResponse> + Send + use<'a>,
+        >,
+    > + Send {
+        async move {
+            let request = request.to_owned_message();
+            let actor = auth_from_field(request.auth)?;
+            let project = selector_value(request.project, "project")?;
+            let agent_instance = selector_value(request.agent_instance, "agent instance")?;
+            let provider_instance = selector_value(
+                request.resource_provider_instance,
+                "resource provider instance",
+            )?;
+            let attachment = self
+                .app
+                .attach_agent_instance_resource(
+                    &actor,
+                    &project,
+                    &agent_instance,
+                    &provider_instance,
+                    &request.surface_name,
+                    &request.capabilities,
+                )
+                .map_err(internal_error)?;
+            Response::ok(pb::AttachAgentInstanceResourceResponse {
+                attachment: MessageField::some(to_pb_agent_instance_resource_attachment(
+                    attachment,
+                )),
+                ..Default::default()
+            })
+        }
+    }
+
+    fn delete_resource_provider_instance<'a>(
+        &'a self,
+        _ctx: RequestContext,
+        request: ServiceRequest<'_, pb::DeleteResourceProviderInstanceRequest>,
+    ) -> impl Future<
+        Output = ServiceResult<
+            impl connectrpc::Encodable<pb::DeleteResourceProviderInstanceResponse> + Send + use<'a>,
+        >,
+    > + Send {
+        async move {
+            let request = request.to_owned_message();
+            let actor = auth_from_field(request.auth)?;
+            let project = selector_value(request.project, "project")?;
+            let provider_instance = selector_value(
+                request.resource_provider_instance,
+                "resource provider instance",
+            )?;
+            let instance = self
+                .app
+                .delete_resource_provider_instance(&actor, &project, &provider_instance)
+                .map_err(internal_error)?;
+            Response::ok(pb::DeleteResourceProviderInstanceResponse {
+                resource_provider_instance: MessageField::some(to_pb_resource_provider_instance(
+                    instance,
+                )),
+                ..Default::default()
+            })
+        }
+    }
+}
+
+impl pb::RuntimeService for RpcLayer1 {
+    fn start_agent<'a>(
+        &'a self,
+        _ctx: RequestContext,
+        request: ServiceRequest<'_, pb::StartAgentRequest>,
+    ) -> impl Future<
+        Output = ServiceResult<impl connectrpc::Encodable<pb::StartAgentResponse> + Send + use<'a>>,
+    > + Send {
+        async move {
+            let request = request.to_owned_message();
+            let actor = auth_from_field(request.auth)?;
+            let project = selector_value(request.project, "project")?;
+            let agent_instance = selector_value(request.agent_instance, "agent instance")?;
+            let outcome = self
+                .app
+                .start_agent(&actor, &project, &agent_instance)
+                .map_err(internal_error)?;
+            let failure_code = failure_code_from_domain(&outcome.failure_code);
+            let mut response = pb::StartAgentResponse {
+                runtime_instance: outcome.runtime.map(to_pb_runtime_instance).into(),
+                agent_run: outcome.run.map(to_pb_agent_run).into(),
+                started: outcome.started,
+                failure_code,
+                ..Default::default()
+            };
+            if !outcome.failure_code.is_empty() {
+                response.error = MessageField::some(pb::ErrorInfo {
+                    code: failure_code,
+                    message: outcome.failure_code,
+                    ..Default::default()
+                });
+            }
+            Response::ok(response)
+        }
+    }
+
+    fn stop_runtime<'a>(
+        &'a self,
+        _ctx: RequestContext,
+        request: ServiceRequest<'_, pb::StopRuntimeRequest>,
+    ) -> impl Future<
+        Output = ServiceResult<
+            impl connectrpc::Encodable<pb::StopRuntimeResponse> + Send + use<'a>,
+        >,
+    > + Send {
+        async move {
+            let request = request.to_owned_message();
+            let actor = auth_from_field(request.auth)?;
+            let project = selector_value(request.project, "project")?;
+            let runtime_instance = selector_value(request.runtime_instance, "runtime instance")?;
+            let (runtime, run) = self
+                .app
+                .stop_runtime(&actor, &project, &runtime_instance)
+                .map_err(internal_error)?;
+            Response::ok(pb::StopRuntimeResponse {
+                runtime_instance: MessageField::some(to_pb_runtime_instance(runtime)),
+                agent_run: run.map(to_pb_agent_run).into(),
                 ..Default::default()
             })
         }
@@ -489,6 +825,136 @@ fn to_pb_agent(value: model::Agent) -> pb::Agent {
     }
 }
 
+fn to_pb_agent_definition(value: model::AgentDefinition) -> pb::AgentDefinition {
+    pb::AgentDefinition {
+        id: value.id,
+        repository_id: value.repository_id,
+        name: value.name,
+        manifest_path: value.manifest_path,
+        created_at: value.created_at,
+        ..Default::default()
+    }
+}
+
+fn to_pb_agent_revision(value: model::AgentRevision) -> pb::AgentRevision {
+    pb::AgentRevision {
+        id: value.id,
+        agent_definition_id: value.agent_definition_id,
+        source_ref: value.source_ref,
+        commit_oid: value.commit_oid,
+        manifest_blob_oid: value.manifest_blob_oid,
+        entrypoint: value.entrypoint,
+        runtime_profile: value.runtime_profile,
+        required_resources: value
+            .required_resources
+            .into_iter()
+            .map(|resource| pb::RequiredResource {
+                surface: resource.surface,
+                provider_kind: resource_provider_kind_from_domain(&resource.provider_kind),
+                capabilities: resource.capabilities,
+                ..Default::default()
+            })
+            .collect(),
+        imported_at: value.imported_at,
+        ..Default::default()
+    }
+}
+
+fn to_pb_agent_instance(value: model::AgentInstance) -> pb::AgentInstance {
+    pb::AgentInstance {
+        id: value.id,
+        agent_revision_id: value.agent_revision_id,
+        project_id: value.project_id,
+        identity_id: value.identity_id,
+        name: value.name,
+        config_json: value.config_json,
+        status: agent_instance_status_from_domain(&value.status),
+        created_at: value.created_at,
+        deleted_at: value.deleted_at,
+        ..Default::default()
+    }
+}
+
+fn to_pb_resource_provider_definition(
+    value: model::ResourceProviderDefinition,
+) -> pb::ResourceProviderDefinition {
+    pb::ResourceProviderDefinition {
+        id: value.id,
+        name: value.name,
+        kind: resource_provider_kind_from_domain(&value.kind),
+        plugin_ref: value.plugin_ref,
+        capabilities: value.capabilities,
+        ..Default::default()
+    }
+}
+
+fn to_pb_resource_provider_instance(
+    value: model::ResourceProviderInstance,
+) -> pb::ResourceProviderInstance {
+    pb::ResourceProviderInstance {
+        id: value.id,
+        resource_provider_definition_id: value.resource_provider_definition_id,
+        project_id: value.project_id,
+        name: value.name,
+        config_json: value.config_json,
+        secret_refs: value.secret_refs,
+        ownership: resource_ownership_from_domain(&value.ownership),
+        destroy_with_owner: value.destroy_with_owner,
+        status: resource_provider_instance_status_from_domain(&value.status),
+        handle_json: value.handle_json,
+        created_at: value.created_at,
+        destroyed_at: value.destroyed_at,
+        ..Default::default()
+    }
+}
+
+fn to_pb_agent_instance_resource_attachment(
+    value: model::AgentInstanceResourceAttachment,
+) -> pb::AgentInstanceResourceAttachment {
+    pb::AgentInstanceResourceAttachment {
+        id: value.id,
+        agent_instance_id: value.agent_instance_id,
+        resource_provider_instance_id: value.resource_provider_instance_id,
+        surface_name: value.surface_name,
+        capabilities: value.capabilities,
+        status: value.status,
+        attached_at: value.attached_at,
+        detached_at: value.detached_at,
+        ..Default::default()
+    }
+}
+
+fn to_pb_runtime_instance(value: model::RuntimeInstance) -> pb::RuntimeInstance {
+    pb::RuntimeInstance {
+        id: value.id,
+        agent_instance_id: value.agent_instance_id,
+        agent_revision_id: value.agent_revision_id,
+        backend: value.backend,
+        workspace_path: value.workspace_path,
+        status: runtime_instance_status_from_domain(&value.status),
+        started_at: value.started_at,
+        stopped_at: value.stopped_at,
+        failure_reason: value.failure_reason,
+        ..Default::default()
+    }
+}
+
+fn to_pb_agent_run(value: model::AgentRun) -> pb::AgentRun {
+    pb::AgentRun {
+        id: value.id,
+        runtime_instance_id: value.runtime_instance_id,
+        agent_instance_id: value.agent_instance_id,
+        agent_revision_id: value.agent_revision_id,
+        status: agent_run_status_from_domain(&value.status),
+        process_id: value.process_id.unwrap_or_default(),
+        started_at: value.started_at,
+        finished_at: value.finished_at,
+        exit_code: value.exit_code.unwrap_or_default(),
+        failure_reason: value.failure_reason,
+        ..Default::default()
+    }
+}
+
 fn to_pb_binding(value: model::Binding) -> pb::Binding {
     pb::Binding {
         id: value.id,
@@ -655,6 +1121,46 @@ fn resource_kind_to_domain(
     }
 }
 
+fn resource_provider_kind_to_domain(
+    value: EnumValue<pb::ResourceProviderKind>,
+) -> Result<&'static str, ConnectError> {
+    if value == pb::ResourceProviderKind::Sqlite {
+        Ok("SQLite")
+    } else if value == pb::ResourceProviderKind::Filesystem {
+        Ok("Filesystem")
+    } else if value == pb::ResourceProviderKind::Cdn {
+        Ok("CDN")
+    } else if value == pb::ResourceProviderKind::ObjectStore {
+        Ok("ObjectStore")
+    } else if value == pb::ResourceProviderKind::Queue {
+        Ok("Queue")
+    } else if value == pb::ResourceProviderKind::VectorStore {
+        Ok("VectorStore")
+    } else if value == pb::ResourceProviderKind::Custom {
+        Ok("Custom")
+    } else {
+        Err(ConnectError::new(
+            ErrorCode::InvalidArgument,
+            "unsupported resource provider kind",
+        ))
+    }
+}
+
+fn resource_ownership_to_domain(
+    value: EnumValue<pb::ResourceOwnership>,
+) -> Result<&'static str, ConnectError> {
+    if value == pb::ResourceOwnership::Exclusive {
+        Ok("Exclusive")
+    } else if value == pb::ResourceOwnership::Shared {
+        Ok("Shared")
+    } else {
+        Err(ConnectError::new(
+            ErrorCode::InvalidArgument,
+            "resource ownership is required",
+        ))
+    }
+}
+
 fn identity_kind_from_domain(value: &str) -> EnumValue<pb::IdentityKind> {
     EnumValue::from(match value {
         "User" => pb::IdentityKind::User,
@@ -738,7 +1244,82 @@ fn failure_code_from_domain(value: &str) -> EnumValue<pb::FailureCode> {
         "NotFound" => pb::FailureCode::NotFound,
         "InvalidArgument" => pb::FailureCode::InvalidArgument,
         "Internal" => pb::FailureCode::Internal,
+        "ConcurrentVMExecution" => pb::FailureCode::ConcurrentVmExecution,
+        "RevisionNotFound" => pb::FailureCode::RevisionNotFound,
+        "RevisionNotImmutable" => pb::FailureCode::RevisionNotImmutable,
+        "InstanceNotActive" => pb::FailureCode::InstanceNotActive,
+        "MissingRequiredResources" => pb::FailureCode::MissingRequiredResources,
+        "CapabilityDenied" => pb::FailureCode::CapabilityDenied,
+        "ResourceScopeMismatch" => pb::FailureCode::ResourceScopeMismatch,
+        "RuntimeActive" => pb::FailureCode::RuntimeActive,
+        "DefinitionMismatch" => pb::FailureCode::DefinitionMismatch,
+        "ResourceInUse" => pb::FailureCode::ResourceInUse,
+        "ResourceNotActive" => pb::FailureCode::ResourceNotActive,
+        "RevisionMismatch" => pb::FailureCode::RevisionMismatch,
         _ => pb::FailureCode::Unspecified,
+    })
+}
+
+fn resource_provider_kind_from_domain(value: &str) -> EnumValue<pb::ResourceProviderKind> {
+    EnumValue::from(match value {
+        "SQLite" => pb::ResourceProviderKind::Sqlite,
+        "Filesystem" => pb::ResourceProviderKind::Filesystem,
+        "CDN" => pb::ResourceProviderKind::Cdn,
+        "ObjectStore" => pb::ResourceProviderKind::ObjectStore,
+        "Queue" => pb::ResourceProviderKind::Queue,
+        "VectorStore" => pb::ResourceProviderKind::VectorStore,
+        "Custom" => pb::ResourceProviderKind::Custom,
+        _ => pb::ResourceProviderKind::Unspecified,
+    })
+}
+
+fn agent_instance_status_from_domain(value: &str) -> EnumValue<pb::AgentInstanceStatus> {
+    EnumValue::from(match value {
+        "Active" => pb::AgentInstanceStatus::Active,
+        "Deleting" => pb::AgentInstanceStatus::Deleting,
+        "Deleted" => pb::AgentInstanceStatus::Deleted,
+        _ => pb::AgentInstanceStatus::Unspecified,
+    })
+}
+
+fn resource_ownership_from_domain(value: &str) -> EnumValue<pb::ResourceOwnership> {
+    EnumValue::from(match value {
+        "Exclusive" => pb::ResourceOwnership::Exclusive,
+        "Shared" => pb::ResourceOwnership::Shared,
+        _ => pb::ResourceOwnership::Unspecified,
+    })
+}
+
+fn resource_provider_instance_status_from_domain(
+    value: &str,
+) -> EnumValue<pb::ResourceProviderInstanceStatus> {
+    EnumValue::from(match value {
+        "Ready" => pb::ResourceProviderInstanceStatus::Ready,
+        "Retained" => pb::ResourceProviderInstanceStatus::Retained,
+        "Destroyed" => pb::ResourceProviderInstanceStatus::Destroyed,
+        "Failed" => pb::ResourceProviderInstanceStatus::Failed,
+        _ => pb::ResourceProviderInstanceStatus::Unspecified,
+    })
+}
+
+fn runtime_instance_status_from_domain(value: &str) -> EnumValue<pb::RuntimeInstanceStatus> {
+    EnumValue::from(match value {
+        "Provisioning" => pb::RuntimeInstanceStatus::Provisioning,
+        "Active" => pb::RuntimeInstanceStatus::Active,
+        "Stopped" => pb::RuntimeInstanceStatus::Stopped,
+        "Failed" => pb::RuntimeInstanceStatus::Failed,
+        _ => pb::RuntimeInstanceStatus::Unspecified,
+    })
+}
+
+fn agent_run_status_from_domain(value: &str) -> EnumValue<pb::AgentRunStatus> {
+    EnumValue::from(match value {
+        "Starting" => pb::AgentRunStatus::Starting,
+        "Running" => pb::AgentRunStatus::Running,
+        "Completed" => pb::AgentRunStatus::Completed,
+        "Stopped" => pb::AgentRunStatus::Stopped,
+        "Failed" => pb::AgentRunStatus::Failed,
+        _ => pb::AgentRunStatus::Unspecified,
     })
 }
 
@@ -750,6 +1331,18 @@ fn action_kind_from_domain(value: &str) -> EnumValue<pb::ActionKind> {
         "agent.register" => pb::ActionKind::AgentRegister,
         "binding.create" => pb::ActionKind::BindingCreate,
         "policy.attach" => pb::ActionKind::PolicyAttach,
+        "agent_revision.import" => pb::ActionKind::AgentDefinitionRegister,
+        "agent_instance.create" => pb::ActionKind::AgentInstanceCreate,
+        "resource_provider_definition.register" => {
+            pb::ActionKind::ResourceProviderDefinitionRegister
+        }
+        "resource_provider_instance.create" => pb::ActionKind::ResourceProviderInstanceCreate,
+        "agent_instance_resource.attach" => pb::ActionKind::AgentInstanceResourceAttach,
+        "agent.start" => pb::ActionKind::AgentStart,
+        "runtime.stop" => pb::ActionKind::RuntimeStop,
+        "agent_instance.upgrade" => pb::ActionKind::AgentInstanceUpgrade,
+        "agent_instance.delete" => pb::ActionKind::AgentInstanceDelete,
+        "resource_provider_instance.delete" => pb::ActionKind::ResourceProviderInstanceDelete,
         _ => pb::ActionKind::Unspecified,
     })
 }

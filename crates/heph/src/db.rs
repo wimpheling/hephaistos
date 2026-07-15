@@ -5,10 +5,16 @@ use std::sync::{Arc, Mutex};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-const MIGRATIONS: &[(&str, &str)] = &[(
-    "0001_layer1_core",
-    include_str!("../migrations/0001_layer1_core.sql"),
-)];
+const MIGRATIONS: &[(&str, &str)] = &[
+    (
+        "0001_layer1_core",
+        include_str!("../migrations/0001_layer1_core.sql"),
+    ),
+    (
+        "0002_agents_resources_runtime",
+        include_str!("../migrations/0002_agents_resources_runtime.sql"),
+    ),
+];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Identity {
@@ -44,6 +50,118 @@ pub struct Agent {
     pub id: String,
     pub identity_id: String,
     pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AgentDefinition {
+    pub id: String,
+    pub repository_id: String,
+    pub name: String,
+    pub manifest_path: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RequiredResource {
+    pub surface: String,
+    pub provider_kind: String,
+    pub capabilities: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AgentRevision {
+    pub id: String,
+    pub agent_definition_id: String,
+    pub source_ref: String,
+    pub commit_oid: String,
+    pub manifest_blob_oid: String,
+    pub entrypoint: String,
+    pub runtime_profile: String,
+    pub required_resources: Vec<RequiredResource>,
+    pub imported_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AgentInstance {
+    pub id: String,
+    pub agent_revision_id: String,
+    pub project_id: String,
+    pub identity_id: String,
+    pub name: String,
+    pub config_json: String,
+    pub status: String,
+    pub created_at: String,
+    pub deleted_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ResourceProviderDefinition {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    pub plugin_ref: String,
+    pub capabilities: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ResourceProviderInstance {
+    pub id: String,
+    pub resource_provider_definition_id: String,
+    pub project_id: String,
+    pub name: String,
+    pub config_json: String,
+    pub secret_refs: Vec<String>,
+    pub ownership: String,
+    pub destroy_with_owner: bool,
+    pub status: String,
+    pub handle_json: String,
+    pub created_at: String,
+    pub destroyed_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AgentInstanceResourceAttachment {
+    pub id: String,
+    pub agent_instance_id: String,
+    pub resource_provider_instance_id: String,
+    pub surface_name: String,
+    pub capabilities: Vec<String>,
+    pub status: String,
+    pub attached_at: String,
+    pub detached_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RuntimeInstance {
+    pub id: String,
+    pub agent_instance_id: String,
+    pub agent_revision_id: String,
+    pub backend: String,
+    pub workspace_path: String,
+    pub status: String,
+    pub started_at: String,
+    pub stopped_at: String,
+    pub failure_reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AgentRun {
+    pub id: String,
+    pub runtime_instance_id: String,
+    pub agent_instance_id: String,
+    pub agent_revision_id: String,
+    pub status: String,
+    pub process_id: Option<u32>,
+    pub started_at: String,
+    pub finished_at: String,
+    pub exit_code: Option<i32>,
+    pub failure_reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StartAgentResult {
+    Started(RuntimeInstance, AgentRun),
+    AlreadyActive(RuntimeInstance),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -243,6 +361,468 @@ impl Store {
             params![agent.id, agent.identity_id, agent.name],
         )?;
         Ok((agent, identity))
+    }
+
+    pub fn get_or_create_agent_definition(
+        &self,
+        repository_id: &str,
+        name: &str,
+        manifest_path: &str,
+    ) -> anyhow::Result<AgentDefinition> {
+        let conn = self.conn.lock().expect("store mutex poisoned");
+        let existing = conn
+            .query_row(
+                r#"
+                SELECT id, repository_id, name, manifest_path, created_at
+                FROM agent_definitions
+                WHERE repository_id = ?1 AND name = ?2
+                "#,
+                params![repository_id, name],
+                agent_definition_from_row,
+            )
+            .optional()?;
+        if let Some(definition) = existing {
+            anyhow::ensure!(
+                definition.manifest_path == manifest_path,
+                "agent definition manifest path cannot change"
+            );
+            return Ok(definition);
+        }
+        let definition = AgentDefinition {
+            id: new_id(),
+            repository_id: repository_id.to_string(),
+            name: name.to_string(),
+            manifest_path: manifest_path.to_string(),
+            created_at: now_rfc3339(),
+        };
+        conn.execute(
+            r#"
+            INSERT INTO agent_definitions (id, repository_id, name, manifest_path, created_at)
+            VALUES (?1, ?2, ?3, ?4, ?5)
+            "#,
+            params![
+                definition.id,
+                definition.repository_id,
+                definition.name,
+                definition.manifest_path,
+                definition.created_at,
+            ],
+        )?;
+        Ok(definition)
+    }
+
+    pub fn insert_agent_revision(&self, revision: &AgentRevision) -> anyhow::Result<()> {
+        let resources_json = serde_json::to_string(&revision.required_resources)?;
+        let conn = self.conn.lock().expect("store mutex poisoned");
+        conn.execute(
+            r#"
+            INSERT INTO agent_revisions
+                (id, agent_definition_id, source_ref, commit_oid, manifest_blob_oid,
+                 entrypoint, runtime_profile, required_resources_json, imported_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+            "#,
+            params![
+                revision.id,
+                revision.agent_definition_id,
+                revision.source_ref,
+                revision.commit_oid,
+                revision.manifest_blob_oid,
+                revision.entrypoint,
+                revision.runtime_profile,
+                resources_json,
+                revision.imported_at,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn agent_revision_by_content(
+        &self,
+        agent_definition_id: &str,
+        commit_oid: &str,
+        manifest_blob_oid: &str,
+    ) -> anyhow::Result<Option<AgentRevision>> {
+        let conn = self.conn.lock().expect("store mutex poisoned");
+        conn.query_row(
+            r#"
+            SELECT id, agent_definition_id, source_ref, commit_oid, manifest_blob_oid,
+                   entrypoint, runtime_profile, required_resources_json, imported_at
+            FROM agent_revisions
+            WHERE agent_definition_id = ?1 AND commit_oid = ?2 AND manifest_blob_oid = ?3
+            "#,
+            params![agent_definition_id, commit_oid, manifest_blob_oid],
+            agent_revision_from_row,
+        )
+        .optional()
+        .map_err(Into::into)
+    }
+
+    pub fn create_agent_instance(
+        &self,
+        agent_revision_id: &str,
+        project_id: &str,
+        name: &str,
+        config_json: &str,
+    ) -> anyhow::Result<(AgentInstance, Identity)> {
+        let instance_id = new_id();
+        let identity = Identity {
+            id: new_id(),
+            kind: "Agent".to_string(),
+            display_name: format!("{project_id}/{name}"),
+        };
+        let instance = AgentInstance {
+            id: instance_id,
+            agent_revision_id: agent_revision_id.to_string(),
+            project_id: project_id.to_string(),
+            identity_id: identity.id.clone(),
+            name: name.to_string(),
+            config_json: config_json.to_string(),
+            status: "Active".to_string(),
+            created_at: now_rfc3339(),
+            deleted_at: String::new(),
+        };
+        let mut conn = self.conn.lock().expect("store mutex poisoned");
+        let tx = conn.transaction()?;
+        tx.execute(
+            "INSERT INTO identities (id, kind, display_name) VALUES (?1, ?2, ?3)",
+            params![identity.id, identity.kind, identity.display_name],
+        )?;
+        tx.execute(
+            r#"
+            INSERT INTO agent_instances
+                (id, agent_revision_id, project_id, identity_id, name, config_json,
+                 status, created_at, deleted_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+            "#,
+            params![
+                instance.id,
+                instance.agent_revision_id,
+                instance.project_id,
+                instance.identity_id,
+                instance.name,
+                instance.config_json,
+                instance.status,
+                instance.created_at,
+                instance.deleted_at,
+            ],
+        )?;
+        tx.commit()?;
+        Ok((instance, identity))
+    }
+
+    pub fn register_resource_provider_definition(
+        &self,
+        name: &str,
+        kind: &str,
+        plugin_ref: &str,
+        capabilities: &[String],
+    ) -> anyhow::Result<ResourceProviderDefinition> {
+        let definition = ResourceProviderDefinition {
+            id: new_id(),
+            name: name.to_string(),
+            kind: kind.to_string(),
+            plugin_ref: plugin_ref.to_string(),
+            capabilities: capabilities.to_vec(),
+        };
+        let capabilities_json = serde_json::to_string(capabilities)?;
+        let conn = self.conn.lock().expect("store mutex poisoned");
+        conn.execute(
+            r#"
+            INSERT INTO resource_provider_definitions
+                (id, name, kind, plugin_ref, capabilities_json)
+            VALUES (?1, ?2, ?3, ?4, ?5)
+            "#,
+            params![
+                definition.id,
+                definition.name,
+                definition.kind,
+                definition.plugin_ref,
+                capabilities_json,
+            ],
+        )?;
+        Ok(definition)
+    }
+
+    pub fn create_resource_provider_instance(
+        &self,
+        id: &str,
+        resource_provider_definition_id: &str,
+        project_id: &str,
+        name: &str,
+        config_json: &str,
+        secret_refs: &[String],
+        ownership: &str,
+        destroy_with_owner: bool,
+        handle_json: &str,
+    ) -> anyhow::Result<ResourceProviderInstance> {
+        let instance = ResourceProviderInstance {
+            id: id.to_string(),
+            resource_provider_definition_id: resource_provider_definition_id.to_string(),
+            project_id: project_id.to_string(),
+            name: name.to_string(),
+            config_json: config_json.to_string(),
+            secret_refs: secret_refs.to_vec(),
+            ownership: ownership.to_string(),
+            destroy_with_owner,
+            status: "Ready".to_string(),
+            handle_json: handle_json.to_string(),
+            created_at: now_rfc3339(),
+            destroyed_at: String::new(),
+        };
+        let secret_refs_json = serde_json::to_string(&instance.secret_refs)?;
+        let conn = self.conn.lock().expect("store mutex poisoned");
+        conn.execute(
+            r#"
+            INSERT INTO resource_provider_instances
+                (id, resource_provider_definition_id, project_id, name, config_json,
+                 secret_refs_json, ownership, destroy_with_owner, status, handle_json,
+                 created_at, destroyed_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+            "#,
+            params![
+                instance.id,
+                instance.resource_provider_definition_id,
+                instance.project_id,
+                instance.name,
+                instance.config_json,
+                secret_refs_json,
+                instance.ownership,
+                i64::from(instance.destroy_with_owner),
+                instance.status,
+                instance.handle_json,
+                instance.created_at,
+                instance.destroyed_at,
+            ],
+        )?;
+        Ok(instance)
+    }
+
+    pub fn attach_agent_instance_resource(
+        &self,
+        agent_instance_id: &str,
+        resource_provider_instance_id: &str,
+        surface_name: &str,
+        capabilities: &[String],
+    ) -> anyhow::Result<AgentInstanceResourceAttachment> {
+        let attachment = AgentInstanceResourceAttachment {
+            id: new_id(),
+            agent_instance_id: agent_instance_id.to_string(),
+            resource_provider_instance_id: resource_provider_instance_id.to_string(),
+            surface_name: surface_name.to_string(),
+            capabilities: capabilities.to_vec(),
+            status: "Attached".to_string(),
+            attached_at: now_rfc3339(),
+            detached_at: String::new(),
+        };
+        let capabilities_json = serde_json::to_string(&attachment.capabilities)?;
+        let conn = self.conn.lock().expect("store mutex poisoned");
+        conn.execute(
+            r#"
+            INSERT INTO agent_instance_resource_attachments
+                (id, agent_instance_id, resource_provider_instance_id, surface_name,
+                 capabilities_json, status, attached_at, detached_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+            "#,
+            params![
+                attachment.id,
+                attachment.agent_instance_id,
+                attachment.resource_provider_instance_id,
+                attachment.surface_name,
+                capabilities_json,
+                attachment.status,
+                attachment.attached_at,
+                attachment.detached_at,
+            ],
+        )?;
+        Ok(attachment)
+    }
+
+    pub fn insert_runtime_and_run(
+        &self,
+        runtime: &RuntimeInstance,
+        run: &AgentRun,
+    ) -> anyhow::Result<StartAgentResult> {
+        let mut conn = self.conn.lock().expect("store mutex poisoned");
+        let tx = conn.transaction()?;
+        let active = tx
+            .query_row(
+                r#"
+                SELECT id, agent_instance_id, agent_revision_id, backend, workspace_path,
+                       status, started_at, stopped_at, failure_reason
+                FROM runtime_instances
+                WHERE agent_instance_id = ?1 AND status IN ('Provisioning', 'Active')
+                "#,
+                params![runtime.agent_instance_id],
+                runtime_instance_from_row,
+            )
+            .optional()?;
+        if let Some(runtime) = active {
+            return Ok(StartAgentResult::AlreadyActive(runtime));
+        }
+        tx.execute(
+            r#"
+            INSERT INTO runtime_instances
+                (id, agent_instance_id, agent_revision_id, backend, workspace_path,
+                 status, started_at, stopped_at, failure_reason)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+            "#,
+            params![
+                runtime.id,
+                runtime.agent_instance_id,
+                runtime.agent_revision_id,
+                runtime.backend,
+                runtime.workspace_path,
+                runtime.status,
+                runtime.started_at,
+                runtime.stopped_at,
+                runtime.failure_reason,
+            ],
+        )?;
+        tx.execute(
+            r#"
+            INSERT INTO agent_runs
+                (id, runtime_instance_id, agent_instance_id, agent_revision_id, status,
+                 process_id, started_at, finished_at, exit_code, failure_reason)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+            "#,
+            params![
+                run.id,
+                run.runtime_instance_id,
+                run.agent_instance_id,
+                run.agent_revision_id,
+                run.status,
+                run.process_id,
+                run.started_at,
+                run.finished_at,
+                run.exit_code,
+                run.failure_reason,
+            ],
+        )?;
+        tx.commit()?;
+        Ok(StartAgentResult::Started(runtime.clone(), run.clone()))
+    }
+
+    pub fn stop_runtime(
+        &self,
+        project_id: &str,
+        runtime_id: &str,
+    ) -> anyhow::Result<(RuntimeInstance, Option<AgentRun>)> {
+        let stopped_at = now_rfc3339();
+        let mut conn = self.conn.lock().expect("store mutex poisoned");
+        let tx = conn.transaction()?;
+        tx.execute(
+            r#"
+            UPDATE runtime_instances
+            SET status = 'Stopped', stopped_at = ?1
+            WHERE id = ?2
+              AND agent_instance_id IN (
+                  SELECT id FROM agent_instances WHERE project_id = ?3
+              )
+              AND status = 'Active'
+            "#,
+            params![stopped_at, runtime_id, project_id],
+        )?;
+        tx.execute(
+            r#"
+            UPDATE agent_runs
+            SET status = 'Stopped', finished_at = ?1
+            WHERE runtime_instance_id = ?2 AND status IN ('Starting', 'Running')
+            "#,
+            params![stopped_at, runtime_id],
+        )?;
+        let runtime = tx.query_row(
+            r#"
+            SELECT runtime.id, runtime.agent_instance_id, runtime.agent_revision_id,
+                   runtime.backend, runtime.workspace_path, runtime.status,
+                   runtime.started_at, runtime.stopped_at, runtime.failure_reason
+            FROM runtime_instances runtime
+            JOIN agent_instances ai ON ai.id = runtime.agent_instance_id
+            WHERE runtime.id = ?1 AND ai.project_id = ?2
+            "#,
+            params![runtime_id, project_id],
+            runtime_instance_from_row,
+        )?;
+        let run = tx
+            .query_row(
+                r#"
+                SELECT id, runtime_instance_id, agent_instance_id, agent_revision_id,
+                       status, process_id, started_at, finished_at, exit_code, failure_reason
+                FROM agent_runs WHERE runtime_instance_id = ?1 ORDER BY started_at DESC LIMIT 1
+                "#,
+                params![runtime_id],
+                agent_run_from_row,
+            )
+            .optional()?;
+        tx.commit()?;
+        Ok((runtime, run))
+    }
+
+    pub fn activate_runtime_and_run(
+        &self,
+        runtime_id: &str,
+        backend: &str,
+        workspace_path: &str,
+        process_id: Option<u32>,
+    ) -> anyhow::Result<(RuntimeInstance, AgentRun)> {
+        let conn = self.conn.lock().expect("store mutex poisoned");
+        conn.execute(
+            r#"
+            UPDATE runtime_instances
+            SET backend = ?1, workspace_path = ?2, status = 'Active'
+            WHERE id = ?3 AND status = 'Provisioning'
+            "#,
+            params![backend, workspace_path, runtime_id],
+        )?;
+        conn.execute(
+            r#"
+            UPDATE agent_runs SET status = 'Running', process_id = ?1
+            WHERE runtime_instance_id = ?2 AND status = 'Starting'
+            "#,
+            params![process_id, runtime_id],
+        )?;
+        let runtime = conn.query_row(
+            r#"
+            SELECT id, agent_instance_id, agent_revision_id, backend, workspace_path,
+                   status, started_at, stopped_at, failure_reason
+            FROM runtime_instances WHERE id = ?1
+            "#,
+            params![runtime_id],
+            runtime_instance_from_row,
+        )?;
+        let run = conn.query_row(
+            r#"
+            SELECT id, runtime_instance_id, agent_instance_id, agent_revision_id,
+                   status, process_id, started_at, finished_at, exit_code, failure_reason
+            FROM agent_runs WHERE runtime_instance_id = ?1
+            "#,
+            params![runtime_id],
+            agent_run_from_row,
+        )?;
+        Ok((runtime, run))
+    }
+
+    pub fn fail_runtime_and_run(&self, runtime_id: &str, reason: &str) -> anyhow::Result<()> {
+        let timestamp = now_rfc3339();
+        let mut conn = self.conn.lock().expect("store mutex poisoned");
+        let tx = conn.transaction()?;
+        tx.execute(
+            r#"
+            UPDATE runtime_instances
+            SET status = 'Failed', stopped_at = ?1, failure_reason = ?2
+            WHERE id = ?3
+            "#,
+            params![timestamp, reason, runtime_id],
+        )?;
+        tx.execute(
+            r#"
+            UPDATE agent_runs
+            SET status = 'Failed', finished_at = ?1, failure_reason = ?2
+            WHERE runtime_instance_id = ?3
+            "#,
+            params![timestamp, reason, runtime_id],
+        )?;
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn create_binding(
@@ -467,6 +1047,23 @@ impl Store {
         .map_err(Into::into)
     }
 
+    pub fn repository_by_id(&self, id: &str) -> anyhow::Result<Repository> {
+        let conn = self.conn.lock().expect("store mutex poisoned");
+        conn.query_row(
+            "SELECT id, project_id, name, path FROM repositories WHERE id = ?1",
+            params![id],
+            |row| {
+                Ok(Repository {
+                    id: row.get(0)?,
+                    project_id: row.get(1)?,
+                    name: row.get(2)?,
+                    path: row.get(3)?,
+                })
+            },
+        )
+        .map_err(Into::into)
+    }
+
     pub fn agent_by_name_or_id(&self, value: &str) -> anyhow::Result<Agent> {
         let conn = self.conn.lock().expect("store mutex poisoned");
         conn.query_row(
@@ -481,6 +1078,364 @@ impl Store {
             },
         )
         .map_err(Into::into)
+    }
+
+    pub fn agent_definition_by_name_or_id(
+        &self,
+        repository_id: &str,
+        value: &str,
+    ) -> anyhow::Result<AgentDefinition> {
+        let conn = self.conn.lock().expect("store mutex poisoned");
+        conn.query_row(
+            r#"
+            SELECT id, repository_id, name, manifest_path, created_at
+            FROM agent_definitions
+            WHERE repository_id = ?1 AND (id = ?2 OR name = ?2)
+            "#,
+            params![repository_id, value],
+            agent_definition_from_row,
+        )
+        .map_err(Into::into)
+    }
+
+    pub fn agent_revision_by_selector(
+        &self,
+        agent_definition_id: &str,
+        value: &str,
+    ) -> anyhow::Result<AgentRevision> {
+        let conn = self.conn.lock().expect("store mutex poisoned");
+        conn.query_row(
+            r#"
+            SELECT id, agent_definition_id, source_ref, commit_oid, manifest_blob_oid,
+                   entrypoint, runtime_profile, required_resources_json, imported_at
+            FROM agent_revisions
+            WHERE agent_definition_id = ?1
+              AND (id = ?2 OR commit_oid = ?2 OR source_ref = ?2)
+            ORDER BY imported_at DESC
+            LIMIT 1
+            "#,
+            params![agent_definition_id, value],
+            agent_revision_from_row,
+        )
+        .map_err(Into::into)
+    }
+
+    pub fn agent_revision_by_id(&self, id: &str) -> anyhow::Result<AgentRevision> {
+        let conn = self.conn.lock().expect("store mutex poisoned");
+        conn.query_row(
+            r#"
+            SELECT id, agent_definition_id, source_ref, commit_oid, manifest_blob_oid,
+                   entrypoint, runtime_profile, required_resources_json, imported_at
+            FROM agent_revisions WHERE id = ?1
+            "#,
+            params![id],
+            agent_revision_from_row,
+        )
+        .map_err(Into::into)
+    }
+
+    pub fn agent_definition_by_id(&self, id: &str) -> anyhow::Result<AgentDefinition> {
+        let conn = self.conn.lock().expect("store mutex poisoned");
+        conn.query_row(
+            r#"
+            SELECT id, repository_id, name, manifest_path, created_at
+            FROM agent_definitions WHERE id = ?1
+            "#,
+            params![id],
+            agent_definition_from_row,
+        )
+        .map_err(Into::into)
+    }
+
+    pub fn agent_instance_by_name_or_id(
+        &self,
+        project_id: &str,
+        value: &str,
+    ) -> anyhow::Result<AgentInstance> {
+        let conn = self.conn.lock().expect("store mutex poisoned");
+        conn.query_row(
+            r#"
+            SELECT id, agent_revision_id, project_id, identity_id, name, config_json,
+                   status, created_at, deleted_at
+            FROM agent_instances
+            WHERE project_id = ?1 AND (id = ?2 OR name = ?2)
+            "#,
+            params![project_id, value],
+            |row| {
+                Ok(AgentInstance {
+                    id: row.get(0)?,
+                    agent_revision_id: row.get(1)?,
+                    project_id: row.get(2)?,
+                    identity_id: row.get(3)?,
+                    name: row.get(4)?,
+                    config_json: row.get(5)?,
+                    status: row.get(6)?,
+                    created_at: row.get(7)?,
+                    deleted_at: row.get(8)?,
+                })
+            },
+        )
+        .map_err(Into::into)
+    }
+
+    pub fn resource_provider_definition_by_name_or_id(
+        &self,
+        value: &str,
+    ) -> anyhow::Result<ResourceProviderDefinition> {
+        let conn = self.conn.lock().expect("store mutex poisoned");
+        conn.query_row(
+            r#"
+            SELECT id, name, kind, plugin_ref, capabilities_json
+            FROM resource_provider_definitions
+            WHERE id = ?1 OR name = ?1
+            "#,
+            params![value],
+            |row| {
+                Ok(ResourceProviderDefinition {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    kind: row.get(2)?,
+                    plugin_ref: row.get(3)?,
+                    capabilities: json_from_row(row, 4)?,
+                })
+            },
+        )
+        .map_err(Into::into)
+    }
+
+    pub fn resource_provider_instance_by_name_or_id(
+        &self,
+        project_id: &str,
+        value: &str,
+    ) -> anyhow::Result<ResourceProviderInstance> {
+        let conn = self.conn.lock().expect("store mutex poisoned");
+        conn.query_row(
+            r#"
+            SELECT id, resource_provider_definition_id, project_id, name, config_json,
+                   secret_refs_json, ownership, destroy_with_owner, status, handle_json,
+                   created_at, destroyed_at
+            FROM resource_provider_instances
+            WHERE project_id = ?1 AND (id = ?2 OR name = ?2)
+            "#,
+            params![project_id, value],
+            |row| {
+                Ok(ResourceProviderInstance {
+                    id: row.get(0)?,
+                    resource_provider_definition_id: row.get(1)?,
+                    project_id: row.get(2)?,
+                    name: row.get(3)?,
+                    config_json: row.get(4)?,
+                    secret_refs: json_vec_from_row(row, 5)?,
+                    ownership: row.get(6)?,
+                    destroy_with_owner: row.get::<_, i64>(7)? != 0,
+                    status: row.get(8)?,
+                    handle_json: row.get(9)?,
+                    created_at: row.get(10)?,
+                    destroyed_at: row.get(11)?,
+                })
+            },
+        )
+        .map_err(Into::into)
+    }
+
+    pub fn active_runtime_instance(
+        &self,
+        agent_instance_id: &str,
+    ) -> anyhow::Result<Option<RuntimeInstance>> {
+        let conn = self.conn.lock().expect("store mutex poisoned");
+        conn.query_row(
+            r#"
+            SELECT id, agent_instance_id, agent_revision_id, backend, workspace_path,
+                   status, started_at, stopped_at, failure_reason
+            FROM runtime_instances
+            WHERE agent_instance_id = ?1 AND status IN ('Provisioning', 'Active')
+            "#,
+            params![agent_instance_id],
+            runtime_instance_from_row,
+        )
+        .optional()
+        .map_err(Into::into)
+    }
+
+    pub fn runtime_instance_by_id(
+        &self,
+        project_id: &str,
+        runtime_id: &str,
+    ) -> anyhow::Result<RuntimeInstance> {
+        let conn = self.conn.lock().expect("store mutex poisoned");
+        conn.query_row(
+            r#"
+            SELECT runtime.id, runtime.agent_instance_id, runtime.agent_revision_id,
+                   runtime.backend, runtime.workspace_path, runtime.status,
+                   runtime.started_at, runtime.stopped_at, runtime.failure_reason
+            FROM runtime_instances runtime
+            JOIN agent_instances ai ON ai.id = runtime.agent_instance_id
+            WHERE runtime.id = ?1 AND ai.project_id = ?2
+            "#,
+            params![runtime_id, project_id],
+            runtime_instance_from_row,
+        )
+        .map_err(Into::into)
+    }
+
+    pub fn active_run_for_runtime(&self, runtime_id: &str) -> anyhow::Result<Option<AgentRun>> {
+        let conn = self.conn.lock().expect("store mutex poisoned");
+        conn.query_row(
+            r#"
+            SELECT id, runtime_instance_id, agent_instance_id, agent_revision_id,
+                   status, process_id, started_at, finished_at, exit_code, failure_reason
+            FROM agent_runs
+            WHERE runtime_instance_id = ?1 AND status IN ('Starting', 'Running')
+            LIMIT 1
+            "#,
+            params![runtime_id],
+            agent_run_from_row,
+        )
+        .optional()
+        .map_err(Into::into)
+    }
+
+    pub fn active_resource_attachments(
+        &self,
+        agent_instance_id: &str,
+    ) -> anyhow::Result<
+        Vec<(
+            AgentInstanceResourceAttachment,
+            ResourceProviderInstance,
+            ResourceProviderDefinition,
+        )>,
+    > {
+        let conn = self.conn.lock().expect("store mutex poisoned");
+        let mut stmt = conn.prepare(
+            r#"
+            SELECT a.id, a.agent_instance_id, a.resource_provider_instance_id,
+                   a.surface_name, a.capabilities_json, a.status, a.attached_at, a.detached_at,
+                   i.id, i.resource_provider_definition_id, i.project_id, i.name,
+                   i.config_json, i.secret_refs_json, i.ownership, i.destroy_with_owner,
+                   i.status, i.handle_json, i.created_at, i.destroyed_at,
+                   d.id, d.name, d.kind, d.plugin_ref, d.capabilities_json
+            FROM agent_instance_resource_attachments a
+            JOIN resource_provider_instances i ON i.id = a.resource_provider_instance_id
+            JOIN resource_provider_definitions d ON d.id = i.resource_provider_definition_id
+            WHERE a.agent_instance_id = ?1 AND a.status = 'Attached'
+            ORDER BY a.surface_name
+            "#,
+        )?;
+        rows(stmt.query_map(params![agent_instance_id], |row| {
+            Ok((
+                AgentInstanceResourceAttachment {
+                    id: row.get(0)?,
+                    agent_instance_id: row.get(1)?,
+                    resource_provider_instance_id: row.get(2)?,
+                    surface_name: row.get(3)?,
+                    capabilities: json_from_row(row, 4)?,
+                    status: row.get(5)?,
+                    attached_at: row.get(6)?,
+                    detached_at: row.get(7)?,
+                },
+                ResourceProviderInstance {
+                    id: row.get(8)?,
+                    resource_provider_definition_id: row.get(9)?,
+                    project_id: row.get(10)?,
+                    name: row.get(11)?,
+                    config_json: row.get(12)?,
+                    secret_refs: json_from_row(row, 13)?,
+                    ownership: row.get(14)?,
+                    destroy_with_owner: row.get::<_, i64>(15)? != 0,
+                    status: row.get(16)?,
+                    handle_json: row.get(17)?,
+                    created_at: row.get(18)?,
+                    destroyed_at: row.get(19)?,
+                },
+                ResourceProviderDefinition {
+                    id: row.get(20)?,
+                    name: row.get(21)?,
+                    kind: row.get(22)?,
+                    plugin_ref: row.get(23)?,
+                    capabilities: json_from_row(row, 24)?,
+                },
+            ))
+        })?)
+    }
+
+    pub fn resource_has_active_attachments(
+        &self,
+        resource_provider_instance_id: &str,
+    ) -> anyhow::Result<bool> {
+        let conn = self.conn.lock().expect("store mutex poisoned");
+        let exists = conn
+            .query_row(
+                r#"
+                SELECT 1
+                FROM agent_instance_resource_attachments
+                WHERE resource_provider_instance_id = ?1 AND status = 'Attached'
+                LIMIT 1
+                "#,
+                params![resource_provider_instance_id],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()?;
+        Ok(exists.is_some())
+    }
+
+    pub fn upgrade_agent_instance(
+        &self,
+        instance_id: &str,
+        target_revision_id: &str,
+    ) -> anyhow::Result<()> {
+        let conn = self.conn.lock().expect("store mutex poisoned");
+        conn.execute(
+            "UPDATE agent_instances SET agent_revision_id = ?1 WHERE id = ?2 AND status = 'Active'",
+            params![target_revision_id, instance_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn mark_agent_instance_deleting(&self, instance_id: &str) -> anyhow::Result<()> {
+        let conn = self.conn.lock().expect("store mutex poisoned");
+        conn.execute(
+            "UPDATE agent_instances SET status = 'Deleting' WHERE id = ?1 AND status = 'Active'",
+            params![instance_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn detach_agent_instance_resources(&self, instance_id: &str) -> anyhow::Result<()> {
+        let timestamp = now_rfc3339();
+        let conn = self.conn.lock().expect("store mutex poisoned");
+        conn.execute(
+            r#"
+            UPDATE agent_instance_resource_attachments
+            SET status = 'Detached', detached_at = ?1
+            WHERE agent_instance_id = ?2 AND status = 'Attached'
+            "#,
+            params![timestamp, instance_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn finalize_agent_instance_deletion(&self, instance_id: &str) -> anyhow::Result<()> {
+        let timestamp = now_rfc3339();
+        let conn = self.conn.lock().expect("store mutex poisoned");
+        conn.execute(
+            "UPDATE agent_instances SET status = 'Deleted', deleted_at = ?1 WHERE id = ?2 AND status = 'Deleting'",
+            params![timestamp, instance_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn update_resource_status(&self, id: &str, status: &str) -> anyhow::Result<()> {
+        let destroyed_at = if status == "Destroyed" {
+            now_rfc3339()
+        } else {
+            String::new()
+        };
+        let conn = self.conn.lock().expect("store mutex poisoned");
+        conn.execute(
+            "UPDATE resource_provider_instances SET status = ?1, destroyed_at = ?2 WHERE id = ?3",
+            params![status, destroyed_at, id],
+        )?;
+        Ok(())
     }
 
     pub fn has_active_binding(
@@ -538,5 +1493,76 @@ fn event_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Event> {
         failure_code: row.get(10)?,
         correlation_id: row.get(11)?,
         project_id: row.get(12)?,
+    })
+}
+
+fn agent_definition_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AgentDefinition> {
+    Ok(AgentDefinition {
+        id: row.get(0)?,
+        repository_id: row.get(1)?,
+        name: row.get(2)?,
+        manifest_path: row.get(3)?,
+        created_at: row.get(4)?,
+    })
+}
+
+fn agent_revision_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AgentRevision> {
+    Ok(AgentRevision {
+        id: row.get(0)?,
+        agent_definition_id: row.get(1)?,
+        source_ref: row.get(2)?,
+        commit_oid: row.get(3)?,
+        manifest_blob_oid: row.get(4)?,
+        entrypoint: row.get(5)?,
+        runtime_profile: row.get(6)?,
+        required_resources: json_from_row(row, 7)?,
+        imported_at: row.get(8)?,
+    })
+}
+
+fn runtime_instance_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RuntimeInstance> {
+    Ok(RuntimeInstance {
+        id: row.get(0)?,
+        agent_instance_id: row.get(1)?,
+        agent_revision_id: row.get(2)?,
+        backend: row.get(3)?,
+        workspace_path: row.get(4)?,
+        status: row.get(5)?,
+        started_at: row.get(6)?,
+        stopped_at: row.get(7)?,
+        failure_reason: row.get(8)?,
+    })
+}
+
+fn agent_run_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AgentRun> {
+    Ok(AgentRun {
+        id: row.get(0)?,
+        runtime_instance_id: row.get(1)?,
+        agent_instance_id: row.get(2)?,
+        agent_revision_id: row.get(3)?,
+        status: row.get(4)?,
+        process_id: row.get(5)?,
+        started_at: row.get(6)?,
+        finished_at: row.get(7)?,
+        exit_code: row.get(8)?,
+        failure_reason: row.get(9)?,
+    })
+}
+
+fn json_vec_from_row(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<Vec<String>> {
+    json_from_row(row, index)
+}
+
+fn json_from_row<T: serde::de::DeserializeOwned>(
+    row: &rusqlite::Row<'_>,
+    index: usize,
+) -> rusqlite::Result<T> {
+    let json: String = row.get(index)?;
+    serde_json::from_str(&json).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(
+            index,
+            rusqlite::types::Type::Text,
+            Box::new(error),
+        )
     })
 }

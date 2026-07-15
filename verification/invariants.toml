@@ -27,3 +27,51 @@ id = "revoked_bindings_are_not_active"
 tla = "RevokedBindingsAreNotActive"
 status = "model_only"
 note = "Revocation exists in the TLA model before a Rust revoke operation exists."
+
+[[invariant]]
+id = "instance_has_one_immutable_revision"
+tla = "KnownInstanceHasOneImmutableRevision"
+kani = "instance_creation_requires_immutable_revision"
+scenarios = ["blogger_revision_resource_runtime_lifecycle"]
+
+[[invariant]]
+id = "instance_definition_is_stable"
+tla = "InstanceDefinitionIsStable"
+kani = "instance_upgrade_requires_same_definition_and_idle_runtime"
+scenarios = ["blogger_revision_resource_runtime_lifecycle"]
+
+[[invariant]]
+id = "one_active_runtime_per_agent_instance"
+tla = "OneActiveRuntimePerAgentInstance"
+kani = "active_runtime_blocks_agent_start"
+scenarios = ["blogger_revision_resource_runtime_lifecycle"]
+
+[[invariant]]
+id = "runtime_uses_instance_revision_pin"
+tla = "RuntimeUsesPinnedRevision"
+kani = "runtime_activation_preserves_instance_revision_pin"
+scenarios = ["blogger_revision_resource_runtime_lifecycle"]
+
+[[invariant]]
+id = "attached_resources_remain_live"
+tla = "AttachmentUsesLiveResource"
+kani = "resource_deletion_requires_no_active_attachments"
+scenarios = ["blogger_revision_resource_runtime_lifecycle"]
+
+[[invariant]]
+id = "one_resource_per_instance_surface"
+tla = "OneResourcePerInstanceSurface"
+kani = "resource_attachment_requires_scope_and_capability"
+scenarios = ["blogger_revision_resource_runtime_lifecycle"]
+
+[[invariant]]
+id = "deleted_instance_has_no_live_dependencies"
+tla = "DeletedInstanceHasNoLiveDependencies"
+kani = "deletion_cannot_finalize_with_live_dependencies"
+scenarios = ["blogger_revision_resource_runtime_lifecycle"]
+
+[[invariant]]
+id = "branch_has_one_current_revision"
+tla = "BranchHasOneRevision"
+status = "model_only"
+note = "Git resolves one commit per imported source ref; Rust stores immutable commit IDs rather than mutable branch heads."

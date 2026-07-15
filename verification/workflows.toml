@@ -61,3 +61,39 @@ guarantees = [
 scenarios = [
     "unbound_agent_cannot_act_on_project",
 ]
+
+[[workflow]]
+id = "blogger_instance_runtime_lifecycle"
+description = "A repository manifest becomes immutable revisions; instances pin, attach resources, run, upgrade explicitly, and delete through cleanup states."
+steps = [
+    "identity.create_user",
+    "project.create",
+    "repo.register",
+    "agent_revision.import.v1",
+    "agent_instance.create.pinned_to_v1",
+    "repository.head.move_to_v2",
+    "agent_revision.import.v2",
+    "resource_provider_definition.register",
+    "resource_provider_instance.create",
+    "agent_instance_resource.attach",
+    "resource_provider_instance.delete_while_attached.denied",
+    "agent.start",
+    "agent.start.concurrent.denied",
+    "runtime.stop",
+    "agent_instance.upgrade_to_v2",
+    "agent.start.v2",
+    "agent_instance.delete",
+    "resource_provider_instance.delete_retained",
+]
+guarantees = [
+    "instance_has_one_immutable_revision",
+    "instance_definition_is_stable",
+    "one_active_runtime_per_agent_instance",
+    "runtime_uses_instance_revision_pin",
+    "attached_resources_remain_live",
+    "one_resource_per_instance_surface",
+    "deleted_instance_has_no_live_dependencies",
+]
+scenarios = [
+    "blogger_revision_resource_runtime_lifecycle",
+]

@@ -10,6 +10,10 @@ pub struct Layer1RpcClient {
     project: pb::ProjectServiceClient<HttpClient>,
     repository: pb::RepositoryServiceClient<HttpClient>,
     agent: pb::AgentServiceClient<HttpClient>,
+    agent_definition: pb::AgentDefinitionServiceClient<HttpClient>,
+    agent_instance: pb::AgentInstanceServiceClient<HttpClient>,
+    resource_provider: pb::ResourceProviderServiceClient<HttpClient>,
+    runtime: pb::RuntimeServiceClient<HttpClient>,
     binding: pb::BindingServiceClient<HttpClient>,
     policy: pb::PolicyServiceClient<HttpClient>,
     action: pb::ActionServiceClient<HttpClient>,
@@ -29,6 +33,10 @@ impl Layer1RpcClient {
             project: pb::ProjectServiceClient::new(http.clone(), config.clone()),
             repository: pb::RepositoryServiceClient::new(http.clone(), config.clone()),
             agent: pb::AgentServiceClient::new(http.clone(), config.clone()),
+            agent_definition: pb::AgentDefinitionServiceClient::new(http.clone(), config.clone()),
+            agent_instance: pb::AgentInstanceServiceClient::new(http.clone(), config.clone()),
+            resource_provider: pb::ResourceProviderServiceClient::new(http.clone(), config.clone()),
+            runtime: pb::RuntimeServiceClient::new(http.clone(), config.clone()),
             binding: pb::BindingServiceClient::new(http.clone(), config.clone()),
             policy: pb::PolicyServiceClient::new(http.clone(), config.clone()),
             action: pb::ActionServiceClient::new(http.clone(), config.clone()),
@@ -114,6 +122,232 @@ impl Layer1RpcClient {
             .register_agent(pb::RegisterAgentRequest {
                 auth: auth(actor),
                 name,
+                metadata: metadata(None),
+                ..Default::default()
+            })
+            .await?
+            .into_owned())
+    }
+
+    pub async fn register_agent_definition(
+        &self,
+        actor: pb::Actor,
+        project: String,
+        repository: String,
+        source_ref: String,
+        manifest_path: String,
+    ) -> Result<pb::RegisterAgentDefinitionResponse> {
+        Ok(self
+            .agent_definition
+            .register_agent_definition(pb::RegisterAgentDefinitionRequest {
+                auth: auth(actor),
+                project: selector(project),
+                repository: selector(repository),
+                source_ref,
+                manifest_path,
+                metadata: metadata(None),
+                ..Default::default()
+            })
+            .await?
+            .into_owned())
+    }
+
+    pub async fn create_agent_instance(
+        &self,
+        actor: pb::Actor,
+        project: String,
+        repository: String,
+        definition: String,
+        revision: String,
+        name: String,
+        config_json: String,
+    ) -> Result<pb::CreateAgentInstanceResponse> {
+        Ok(self
+            .agent_instance
+            .create_agent_instance(pb::CreateAgentInstanceRequest {
+                auth: auth(actor),
+                project: selector(project),
+                repository: selector(repository),
+                agent_definition: selector(definition),
+                agent_revision: selector(revision),
+                name,
+                config_json,
+                metadata: metadata(None),
+                ..Default::default()
+            })
+            .await?
+            .into_owned())
+    }
+
+    pub async fn upgrade_agent_instance(
+        &self,
+        actor: pb::Actor,
+        project: String,
+        repository: String,
+        instance: String,
+        target_revision: String,
+    ) -> Result<pb::UpgradeAgentInstanceResponse> {
+        Ok(self
+            .agent_instance
+            .upgrade_agent_instance(pb::UpgradeAgentInstanceRequest {
+                auth: auth(actor),
+                project: selector(project),
+                repository: selector(repository),
+                agent_instance: selector(instance),
+                target_revision: selector(target_revision),
+                metadata: metadata(None),
+                ..Default::default()
+            })
+            .await?
+            .into_owned())
+    }
+
+    pub async fn delete_agent_instance(
+        &self,
+        actor: pb::Actor,
+        project: String,
+        instance: String,
+    ) -> Result<pb::DeleteAgentInstanceResponse> {
+        Ok(self
+            .agent_instance
+            .delete_agent_instance(pb::DeleteAgentInstanceRequest {
+                auth: auth(actor),
+                project: selector(project),
+                agent_instance: selector(instance),
+                metadata: metadata(None),
+                ..Default::default()
+            })
+            .await?
+            .into_owned())
+    }
+
+    pub async fn register_resource_provider_definition(
+        &self,
+        actor: pb::Actor,
+        name: String,
+        kind: String,
+        plugin_ref: String,
+        capabilities: Vec<String>,
+    ) -> Result<pb::RegisterResourceProviderDefinitionResponse> {
+        Ok(self
+            .resource_provider
+            .register_resource_provider_definition(pb::RegisterResourceProviderDefinitionRequest {
+                auth: auth(actor),
+                name,
+                kind: resource_provider_kind(&kind)?,
+                plugin_ref,
+                capabilities,
+                metadata: metadata(None),
+                ..Default::default()
+            })
+            .await?
+            .into_owned())
+    }
+
+    pub async fn create_resource_provider_instance(
+        &self,
+        actor: pb::Actor,
+        project: String,
+        definition: String,
+        name: String,
+        config_json: String,
+        secret_refs: Vec<String>,
+        ownership: String,
+        destroy_with_owner: bool,
+    ) -> Result<pb::CreateResourceProviderInstanceResponse> {
+        Ok(self
+            .resource_provider
+            .create_resource_provider_instance(pb::CreateResourceProviderInstanceRequest {
+                auth: auth(actor),
+                project: selector(project),
+                resource_provider_definition: selector(definition),
+                name,
+                config_json,
+                secret_refs,
+                ownership: resource_ownership(&ownership)?,
+                destroy_with_owner,
+                metadata: metadata(None),
+                ..Default::default()
+            })
+            .await?
+            .into_owned())
+    }
+
+    pub async fn attach_agent_instance_resource(
+        &self,
+        actor: pb::Actor,
+        project: String,
+        agent_instance: String,
+        provider_instance: String,
+        surface_name: String,
+        capabilities: Vec<String>,
+    ) -> Result<pb::AttachAgentInstanceResourceResponse> {
+        Ok(self
+            .resource_provider
+            .attach_agent_instance_resource(pb::AttachAgentInstanceResourceRequest {
+                auth: auth(actor),
+                project: selector(project),
+                agent_instance: selector(agent_instance),
+                resource_provider_instance: selector(provider_instance),
+                surface_name,
+                capabilities,
+                metadata: metadata(None),
+                ..Default::default()
+            })
+            .await?
+            .into_owned())
+    }
+
+    pub async fn delete_resource_provider_instance(
+        &self,
+        actor: pb::Actor,
+        project: String,
+        provider_instance: String,
+    ) -> Result<pb::DeleteResourceProviderInstanceResponse> {
+        Ok(self
+            .resource_provider
+            .delete_resource_provider_instance(pb::DeleteResourceProviderInstanceRequest {
+                auth: auth(actor),
+                project: selector(project),
+                resource_provider_instance: selector(provider_instance),
+                metadata: metadata(None),
+                ..Default::default()
+            })
+            .await?
+            .into_owned())
+    }
+
+    pub async fn start_agent(
+        &self,
+        actor: pb::Actor,
+        project: String,
+        agent_instance: String,
+    ) -> Result<pb::StartAgentResponse> {
+        Ok(self
+            .runtime
+            .start_agent(pb::StartAgentRequest {
+                auth: auth(actor),
+                project: selector(project),
+                agent_instance: selector(agent_instance),
+                metadata: metadata(None),
+                ..Default::default()
+            })
+            .await?
+            .into_owned())
+    }
+
+    pub async fn stop_runtime(
+        &self,
+        actor: pb::Actor,
+        project: String,
+        runtime_instance: String,
+    ) -> Result<pb::StopRuntimeResponse> {
+        Ok(self
+            .runtime
+            .stop_runtime(pb::StopRuntimeRequest {
+                auth: auth(actor),
+                project: selector(project),
+                runtime_instance: selector(runtime_instance),
                 metadata: metadata(None),
                 ..Default::default()
             })
@@ -331,5 +565,30 @@ fn resource_kind(value: &str) -> Result<EnumValue<pb::ResourceKind>> {
         "Asset" | "asset" => Ok(EnumValue::from(pb::ResourceKind::Asset)),
         "SecretRef" | "secret_ref" => Ok(EnumValue::from(pb::ResourceKind::SecretRef)),
         other => bail!("unsupported resource kind: {other}"),
+    }
+}
+
+fn resource_provider_kind(value: &str) -> Result<EnumValue<pb::ResourceProviderKind>> {
+    match value.to_ascii_lowercase().as_str() {
+        "sqlite" => Ok(EnumValue::from(pb::ResourceProviderKind::Sqlite)),
+        "filesystem" => Ok(EnumValue::from(pb::ResourceProviderKind::Filesystem)),
+        "cdn" => Ok(EnumValue::from(pb::ResourceProviderKind::Cdn)),
+        "object-store" | "object_store" => {
+            Ok(EnumValue::from(pb::ResourceProviderKind::ObjectStore))
+        }
+        "queue" => Ok(EnumValue::from(pb::ResourceProviderKind::Queue)),
+        "vector-store" | "vector_store" => {
+            Ok(EnumValue::from(pb::ResourceProviderKind::VectorStore))
+        }
+        "custom" => Ok(EnumValue::from(pb::ResourceProviderKind::Custom)),
+        other => bail!("unsupported resource provider kind: {other}"),
+    }
+}
+
+fn resource_ownership(value: &str) -> Result<EnumValue<pb::ResourceOwnership>> {
+    match value.to_ascii_lowercase().as_str() {
+        "exclusive" => Ok(EnumValue::from(pb::ResourceOwnership::Exclusive)),
+        "shared" => Ok(EnumValue::from(pb::ResourceOwnership::Shared)),
+        other => bail!("unsupported resource ownership: {other}"),
     }
 }

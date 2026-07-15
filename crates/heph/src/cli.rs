@@ -42,6 +42,14 @@ enum Command {
         #[command(subcommand)]
         command: AgentCommand,
     },
+    Provider {
+        #[command(subcommand)]
+        command: ProviderCommand,
+    },
+    Runtime {
+        #[command(subcommand)]
+        command: RuntimeCommand,
+    },
     Bind(BindArgs),
     Policy {
         #[command(subcommand)]
@@ -90,7 +98,101 @@ enum RepoCommand {
 
 #[derive(Debug, Subcommand)]
 enum AgentCommand {
-    Register { name: String },
+    Register {
+        name: String,
+    },
+    Definition {
+        #[command(subcommand)]
+        command: AgentDefinitionCommand,
+    },
+    Instance {
+        #[command(subcommand)]
+        command: AgentInstanceCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum AgentDefinitionCommand {
+    Register {
+        project: String,
+        repository: String,
+        #[arg(long, default_value = "HEAD")]
+        source_ref: String,
+        #[arg(long, default_value = "agent.toml")]
+        manifest_path: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum AgentInstanceCommand {
+    Create {
+        project: String,
+        repository: String,
+        definition: String,
+        revision: String,
+        name: String,
+        #[arg(long, default_value = "{}")]
+        config_json: String,
+    },
+    Upgrade {
+        project: String,
+        repository: String,
+        instance: String,
+        target_revision: String,
+    },
+    Delete {
+        project: String,
+        instance: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ProviderCommand {
+    Register {
+        name: String,
+        kind: String,
+        #[arg(long, default_value = "")]
+        plugin_ref: String,
+        #[arg(long = "capability")]
+        capabilities: Vec<String>,
+    },
+    Create {
+        project: String,
+        definition: String,
+        name: String,
+        #[arg(long, default_value = "{}")]
+        config_json: String,
+        #[arg(long = "secret-ref")]
+        secret_refs: Vec<String>,
+        #[arg(long, default_value = "exclusive")]
+        ownership: String,
+        #[arg(long)]
+        destroy_with_owner: bool,
+    },
+    Attach {
+        project: String,
+        agent_instance: String,
+        provider_instance: String,
+        surface_name: String,
+        #[arg(long = "capability")]
+        capabilities: Vec<String>,
+    },
+    Delete {
+        project: String,
+        provider_instance: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum RuntimeCommand {
+    Start {
+        project: String,
+        agent_instance: String,
+    },
+    Stop {
+        project: String,
+        runtime_instance: String,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -157,6 +259,7 @@ enum AuditCommand {
 enum ScenarioCommand {
     List,
     Run { name: String },
+    RunLocal { name: String },
 }
 
 #[derive(Debug, Subcommand)]
@@ -207,6 +310,194 @@ pub async fn run() -> Result<()> {
             let client = rpc_client(&cli.endpoint)?;
             let actor = rpc_actor(&client, &cli.actor).await?;
             let response = client.register_agent(actor, name).await?;
+            println!("{}", serde_json::to_string_pretty(&response)?);
+        }
+        Command::Agent {
+            command:
+                AgentCommand::Definition {
+                    command:
+                        AgentDefinitionCommand::Register {
+                            project,
+                            repository,
+                            source_ref,
+                            manifest_path,
+                        },
+                },
+        } => {
+            let client = rpc_client(&cli.endpoint)?;
+            let actor = rpc_actor(&client, &cli.actor).await?;
+            let response = client
+                .register_agent_definition(actor, project, repository, source_ref, manifest_path)
+                .await?;
+            println!("{}", serde_json::to_string_pretty(&response)?);
+        }
+        Command::Agent {
+            command:
+                AgentCommand::Instance {
+                    command:
+                        AgentInstanceCommand::Create {
+                            project,
+                            repository,
+                            definition,
+                            revision,
+                            name,
+                            config_json,
+                        },
+                },
+        } => {
+            let client = rpc_client(&cli.endpoint)?;
+            let actor = rpc_actor(&client, &cli.actor).await?;
+            let response = client
+                .create_agent_instance(
+                    actor,
+                    project,
+                    repository,
+                    definition,
+                    revision,
+                    name,
+                    config_json,
+                )
+                .await?;
+            println!("{}", serde_json::to_string_pretty(&response)?);
+        }
+        Command::Agent {
+            command:
+                AgentCommand::Instance {
+                    command:
+                        AgentInstanceCommand::Upgrade {
+                            project,
+                            repository,
+                            instance,
+                            target_revision,
+                        },
+                },
+        } => {
+            let client = rpc_client(&cli.endpoint)?;
+            let actor = rpc_actor(&client, &cli.actor).await?;
+            let response = client
+                .upgrade_agent_instance(actor, project, repository, instance, target_revision)
+                .await?;
+            println!("{}", serde_json::to_string_pretty(&response)?);
+        }
+        Command::Agent {
+            command:
+                AgentCommand::Instance {
+                    command: AgentInstanceCommand::Delete { project, instance },
+                },
+        } => {
+            let client = rpc_client(&cli.endpoint)?;
+            let actor = rpc_actor(&client, &cli.actor).await?;
+            let response = client
+                .delete_agent_instance(actor, project, instance)
+                .await?;
+            println!("{}", serde_json::to_string_pretty(&response)?);
+        }
+        Command::Provider {
+            command:
+                ProviderCommand::Register {
+                    name,
+                    kind,
+                    plugin_ref,
+                    capabilities,
+                },
+        } => {
+            let client = rpc_client(&cli.endpoint)?;
+            let actor = rpc_actor(&client, &cli.actor).await?;
+            let response = client
+                .register_resource_provider_definition(actor, name, kind, plugin_ref, capabilities)
+                .await?;
+            println!("{}", serde_json::to_string_pretty(&response)?);
+        }
+        Command::Provider {
+            command:
+                ProviderCommand::Delete {
+                    project,
+                    provider_instance,
+                },
+        } => {
+            let client = rpc_client(&cli.endpoint)?;
+            let actor = rpc_actor(&client, &cli.actor).await?;
+            let response = client
+                .delete_resource_provider_instance(actor, project, provider_instance)
+                .await?;
+            println!("{}", serde_json::to_string_pretty(&response)?);
+        }
+        Command::Provider {
+            command:
+                ProviderCommand::Create {
+                    project,
+                    definition,
+                    name,
+                    config_json,
+                    secret_refs,
+                    ownership,
+                    destroy_with_owner,
+                },
+        } => {
+            let client = rpc_client(&cli.endpoint)?;
+            let actor = rpc_actor(&client, &cli.actor).await?;
+            let response = client
+                .create_resource_provider_instance(
+                    actor,
+                    project,
+                    definition,
+                    name,
+                    config_json,
+                    secret_refs,
+                    ownership,
+                    destroy_with_owner,
+                )
+                .await?;
+            println!("{}", serde_json::to_string_pretty(&response)?);
+        }
+        Command::Provider {
+            command:
+                ProviderCommand::Attach {
+                    project,
+                    agent_instance,
+                    provider_instance,
+                    surface_name,
+                    capabilities,
+                },
+        } => {
+            let client = rpc_client(&cli.endpoint)?;
+            let actor = rpc_actor(&client, &cli.actor).await?;
+            let response = client
+                .attach_agent_instance_resource(
+                    actor,
+                    project,
+                    agent_instance,
+                    provider_instance,
+                    surface_name,
+                    capabilities,
+                )
+                .await?;
+            println!("{}", serde_json::to_string_pretty(&response)?);
+        }
+        Command::Runtime {
+            command:
+                RuntimeCommand::Start {
+                    project,
+                    agent_instance,
+                },
+        } => {
+            let client = rpc_client(&cli.endpoint)?;
+            let actor = rpc_actor(&client, &cli.actor).await?;
+            let response = client.start_agent(actor, project, agent_instance).await?;
+            println!("{}", serde_json::to_string_pretty(&response)?);
+        }
+        Command::Runtime {
+            command:
+                RuntimeCommand::Stop {
+                    project,
+                    runtime_instance,
+                },
+        } => {
+            let client = rpc_client(&cli.endpoint)?;
+            let actor = rpc_actor(&client, &cli.actor).await?;
+            let response = client
+                .stop_runtime(actor, project, runtime_instance)
+                .await?;
             println!("{}", serde_json::to_string_pretty(&response)?);
         }
         Command::Bind(args) => {
@@ -302,6 +593,12 @@ pub async fn run() -> Result<()> {
             let client = rpc_client(&cli.endpoint)?;
             let response = client.run_scenario(name).await?;
             println!("{}", serde_json::to_string_pretty(&response)?);
+        }
+        Command::Scenario {
+            command: ScenarioCommand::RunLocal { name },
+        } => {
+            let result = scenario::run_builtin(&name)?;
+            println!("{}", serde_json::to_string_pretty(&result)?);
         }
         Command::Contract {
             command: ContractCommand::Check { path },
